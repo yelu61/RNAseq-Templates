@@ -90,14 +90,13 @@ test_that("General notebook stays aligned with runner threshold, GSVA and report
   code <- paste(vapply(notebook$cells, function(cell) {
     if (identical(cell$cell_type, "code")) paste(unlist(cell$source), collapse = "") else ""
   }, character(1)), collapse = "\n")
-  expect_match(code, "DEFAULT_DEG_PVALUE_COLUMN")
-  expect_match(code, "GSVA_group_comparison[.]csv")
-  expect_match(code, "pathway_utils.R", fixed = TRUE)
-  expect_match(code, "primary_threshold = DEFAULT_THRESHOLD", fixed = TRUE)
-  expect_match(code, "template = report_template", fixed = TRUE)
-  expect_match(code, "sample = rownames(colData)", fixed = TRUE)
-  runner <- readLines(file.path(repo, "templates", "General", "run_analysis.R"), warn = FALSE)
-  expect_true(any(grepl("pathway_utils.R", runner, fixed = TRUE)))
-  expect_true(any(grepl("primary_threshold = DEFAULT_THRESHOLD", runner, fixed = TRUE)))
-  expect_true(any(grepl("sample = rownames(colData)", runner, fixed = TRUE)))
+  engine <- new.env()
+  source(file.path(repo, "RNAseq_lib", "general_workflow.R"), local = engine)
+  for (stage in engine$general_stages()) {
+    expect_match(code, paste0('run_general_stage(workflow, "', stage, '")'), fixed = TRUE)
+  }
+  runner <- paste(readLines(file.path(repo, "templates", "General", "run_analysis.R")), collapse = "\n")
+  expect_match(runner, "create_general_workflow", fixed = TRUE)
+  expect_match(runner, "run_general_workflow", fixed = TRUE)
+  expect_false(grepl("DESeq(", code, fixed = TRUE))
 })

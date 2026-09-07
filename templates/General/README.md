@@ -1,48 +1,65 @@
-# General 模板 — 命令行运行（run_analysis.R + config.R)
+# General 模板 — notebook 与 CLI 共用分析工作流
 
-`notebooks/RNAseq_General.ipynb` 适合**交互式探索**（改 gene set 做 GSVA、临时加可视化、逐 cell 检查）。但在实际项目里，标准流程更适合**一键、可复现、可批量**地跑完——这就是 `run_analysis.R` + `config.R` 的用途。两者共享分析意图与 helper；生产 runner 是最终统计事实来源，产物不要求逐文件一致。
+`notebooks/RNAseq_General.ipynb` 是主要交互入口，可以逐 cell 配置、执行、查看
+中间对象和图；`run_analysis.R` 用于批量或无人值守运行。两者调用
+`RNAseq_lib/general_workflow.R` 与本目录 `pipeline.R` 中同一套 14 阶段实现。
+正式分析的判断依据是执行记录、产物验收和科学审阅，不要求把 notebook
+转换成项目脚本。完整接口和交付约定见 [General workflow contract](../../references/GENERAL_WORKFLOW.md)。
 
 ## 用法
 
-真实项目优先采用 [完整运行示例](../../BEST_PRACTICES.md#1--reproducible-run)：
-固定 backend 版本，只复制配置，在新建的 `analysis/runs/<run_id>/` 中调用
-中央 runner，并显式设置 `RNASEQ_LIB_DIR`。以下复制方式适合独立运行目录；
-不要在共享模板目录或已经完成的 run 中执行。
+固定 backend 版本，只复制并修改 `config.R`：输入路径、样本、分组、比较、
+配对/批次、阈值、基因集和 `KEY_GENES`。真实项目不复制 runner、共享 helper
+或标准补图/打包脚本。推荐使用绝对输入路径并显式声明输出目录。
 
-1. 把本目录两个文件复制到你的项目文件夹：
-   ```
-   my_project/
-     config.R          # 只改这个
-     run_analysis.R    # 不用改
-     0-Data/           # 你的输入数据
-   ```
-2. 编辑 `config.R`：输入路径、样本名、分组、比较、阈值、GSVA gene set、KEY_GENES 等。
-3. 运行：
-   ```bash
-   Rscript run_analysis.R                 # 用 runner 同目录的 config.R
-   Rscript run_analysis.R my_config.R     # 指定另一个 config
-   ```
+```r
+lib_dir <- "/path/to/pinned/RNAseq-Templates/RNAseq_lib"
+source(file.path(lib_dir, "general_workflow.R"))
+wf <- create_general_workflow(
+  "/path/to/project/workflows/bulk-rnaseq/config/config.R",
+  "/path/to/project/analysis/runs/primary", lib_dir
+)
+run_general_stage(wf, "input")     # 可放在独立 notebook cell 中
+run_general_stage(wf, "qc")
+run_general_workflow(wf)           # 完成剩余阶段
+```
 
-跑完产出 `0-Config/ 1-DEG/ 2-GSEA/ 3-Visualization/ Analysis_summary.txt sessionInfo.txt run_manifest.csv`，以及（若 `GENERATE_HTML_REPORT <- TRUE`)`RNAseq_report.html`。
+同一配置也可以通过 CLI 运行：
+
+```bash
+export RNASEQ_LIB_DIR="/path/to/pinned/RNAseq-Templates/RNAseq_lib"
+Rscript /path/to/pinned/RNAseq-Templates/templates/General/run_analysis.R \
+  /path/to/project/workflows/bulk-rnaseq/config/config.R \
+  /path/to/project/analysis/runs/primary
+```
+
+命令形式是 `run_analysis.R CONFIG [RUN_DIR]`；省略第二个参数时，以调用目录
+作为输出位置。`load_general_workflow(run_dir)` 可读取保存的 checkpoint，并
+核对输入、配置和后端校验和。更换样本、输入或统计设计时新建完整分析。
 
 ## 真实项目推荐目录
 
 不要把 runner 放进 `notebooks/` 后直接运行。相对路径会以当前工作目录
 为根，从而把全部 DEG、GSEA 和图形堆到 notebook 旁边。推荐每次运行使用
-不可覆盖的原生产物目录，再把审阅后的成果整理进 `results/`：
+不可覆盖的原生产物目录，再导出可独立分享的完整模块结果：
 
 ```text
-analysis/config/                 # 项目配置
-analysis/scripts/                # runner 与项目专用脚本
-analysis/runs/<run_id>/          # 本次完整原生产物
-results/tables/                  # 精选、可交付表格
-results/figures/                 # 精选 PDF/SVG/TIFF 主文件
-results/reports/                 # HTML/Markdown 报告
-results/report_assets/           # 可重建的网页预览图
+workflows/bulk-rnaseq/config/config.R   # 新建 v2 项目的配置位置
+workflows/bulk-rnaseq/notebooks/RNAseq_General.ipynb
+analysis/runs/<analysis_id>/     # 完整分析及来源记录
+analysis/runs/<derivative_id>/   # 需要时，只保存下游变更
+results/README.html             # 本地导航
+results/MANIFEST.tsv            # 文件来源与校验和
+results/01_qc/                  # 各模块内部 tables/ 与 figures/
+results/02_degs/                # DEG 与 ORA 使用一致的阈值子目录
+results/03_ORA/
+results/04_GSEA/
+results/05_custom_genes/
 ```
 
-每次新分析使用新的 `run_id`，记录模板版本、配置与输入校验和；不要覆盖旧
-运行。完整约定见 [真实项目输出结构](../../references/PROJECT_OUTPUT_LAYOUT.md)。
+已有项目保留其规范目录，不因接入工作流自动迁移。使用有意义的分析名称，
+在项目索引中记录当前交付来源；不让分享者到多个历史 `v*` 目录寻找结果。
+导出器保存实体文件，收件人不需要原始 run 或符号链接。
 
 `config.R` 的 `RUN_ROLE`、`PARENT_RUN_ID`、`RUN_CHANGE_NOTE` 和
 `RUN_RETENTION` 记录 candidate/canonical/sensitivity 等生命周期信息。完成
@@ -56,13 +73,20 @@ General 的在线 KEGG 参考未留存，因此不满足完整条件。`duplicat
 
 | 开关 | 作用 | 依赖 |
 |---|---|---|
+| `RUN_ORA` / `RUN_GSEA` / `RUN_GSVA` | 分别控制 ORA、全排序 GSEA、自定义基因集评分 | 对应富集/评分依赖及参考 |
+| `RUN_KEGG` | 显式启停 KEGG ORA/GSEA | 在线服务或配置的冻结参考 |
 | `RUN_TF_ANALYSIS` | DoRothEA/VIPER 转录因子活性 | dorothea, viper, limma；前两者需额外安装，默认安装脚本未包含 |
 | `RUN_TME` | 肿瘤微环境去卷积（ESTIMATE / IOBR / ssGSEA)，输出到 `4-TME/` | 按子开关需要 IOBR、estimate、GSVA；小鼠默认使用本地 babelgene |
-| `RUN_COMPARECLUSTER` | 多组 compareCluster 富集比较 | ≥3 组才有意义 |
+| `RUN_COMPARECLUSTER` | 每个阈值执行适用的 compareCluster 富集比较 | 至少两个适用基因集合 |
 | `EXPORT_EXCEL` | 导出多阈值 DEG 到 `1-DEG/DEG_results.xlsx` | openxlsx |
 | `GENERATE_HTML_REPORT` | 渲染统一 HTML 报告 | quarto CLI 或 rmarkdown |
 
-`THRESHOLD_GRID` 可为某一行添加 `p_column = "pvalue"`，作为低 DEG 情形下补充 ORA 的**探索层**；默认层的图、交集和报告会自动使用该层实际解析出的 P 值列。名义 P 层不能作为主结论阈值。
+`THRESHOLD_GRID` 的每一行都会驱动 DEG 表、火山图、topDEG 热图、ORA
+all/up/down、常规富集图、主题图、已启用的 compareCluster 和适用的交集图。
+`DEFAULT_THRESHOLD` 决定优先展示，不限制执行范围。`p_column = "pvalue"`
+层保持探索性解释，但同样完整执行。没有 DEG/富集条目时保留空表和状态；
+接口调用失败单独记录为失败。QC、模型、全基因统计与全排序 GSEA 不按
+筛选阈值重复执行。
 
 **TME 特别注意**：去卷积用 TPM，不能从 VST 还原。`RUN_TME=TRUE` 会重新读取全量原输入，保留最终纳入的样本，先用全部特征及匹配长度计算 TPM，再做 symbol/同源映射；DEG 和 biotype 过滤不再改变 TPM 分母。`TME_GENE_ID_COLUMN` 可指定唯一稳定 ID，默认优先 `gene_id/Geneid`，否则用 `GENE_NAME_COL`：
 - 有长度列 → 设 `TME_GENE_LENGTH_COLUMN <- "gene_length"`;
@@ -76,38 +100,36 @@ General 的在线 KEGG 参考未留存，因此不满足完整条件。`duplicat
 
 HTML 报告的项目说明不要写进共享模板或已生成 HTML。首次运行时设 `SCAFFOLD_REPORT_INTERPRETATION <- TRUE`，再编辑 `report_interpretation/<section>.md`；这些文件会在重渲染时保留并嵌入相应章节。用 backend 中 `tools/render_report.R` 的绝对路径独立重渲染，并显式传入 `--primary-threshold=<实际默认层>`；工具默认 standard。完成 `report_review_checklist.csv` 后加 `--publish` 才能通过本地发布门禁，此选项不会部署到网上。
 
-## 针对性再可视化(visualize_results.R)
+## 局部重算与结果导出
 
-`run_analysis.R` 跑完后，核心中间结果已存盘。`visualize_results.R` **读取保存结果做定制图，不重拟合 DESeq2/ORA/GSEA**，但会重新计算图内统计与布局。
-脚本会切换到自身所在目录；使用项目本地副本，修改顶部 CONFIG 中的输入
-绝对路径和独立输出目录。中央脚本的默认相对路径不适用于任意 run。
-正式审阅优先用下文只读 RunReview notebook，避免改动已经归档的产物。
+通过 `derive_general_workflow(run_dir, output_dir, overrides = list(...))`
+创建派生运行。例如换 `KEY_GENES` 只重算选定基因；换 `custom_gene_sets`
+重算相应评分和基因集图；换阈值重新生成完整阈值相关下游，复用原始模型
+和全排序 GSEA。所有统计继续继承比较、配对和检验参数。
+
+CLI 使用项目自己的 `overrides.R`，其中声明 `overrides <- list(...)`：
 
 ```bash
-Rscript visualize_results.R
+Rscript /path/to/backend/templates/General/visualize_results.R \
+  /path/to/project/analysis/runs/primary \
+  /path/to/project/analysis/runs/key_genes_review \
+  /path/to/project/workflows/bulk-rnaseq/config/overrides.R
+
+Rscript /path/to/backend/tools/export_results.R \
+  /path/to/project/analysis/runs/primary /path/to/project/results \
+  /path/to/project/analysis/runs/key_genes_review
 ```
 
-编辑文件顶部 CONFIG 块，三个独立 section（可分别开关）:
+不需要派生时，导出命令只传原始 run 和交付目录两个参数。目标目录可以
+不存在、为空，或仅含项目初始化创建的普通 `README.md`；该文件逐字节保留，
+并在新导航中链接。其他非空目录拒绝覆盖。导出器核对父状态校验和，替换重算阶段的全部旧产物，避免
+零结果或删去阈值后仍交付旧图。原始 HTML/Rmd 和模型缓存不直接放进分享包，
+导航由导出器重新生成；项目叙述报告应另外完成内容和资源验收。
 
-| section | 读取 | 用途 |
-|---|---|---|
-| `DO_KEY_GENES` | `DEG_results.Rdata`(vsd_mat) | 改 key genes → 单基因 bar/SEM + 热图 |
-| `DO_GSEA_TERMS` | `gsea_results.rds`(gseaResult 对象） | 指定比较 + 条目（子串匹配或 top N)→ 逐条 gseaplot2 |
-| `DO_ORA_THEME` | `2-GSEA/<threshold>/*.csv`(ORA 表） | 主题 dot-heatmap，可自定义主题字典 |
-
-典型场景：跑完主流程后，想换一组 key genes 重画、或挑几条感兴趣的 GSEA 条目单独出出版级图、或按自己课题的主题（如"干扰素/抗原提呈/细胞毒性"）重排 ORA 主题图——改 CONFIG 重跑几秒即可，不用碰 notebook、不用重算。
-
-`run_analysis.R` 已把 `gseaResult` 对象缓存到 `2-GSEA/gsea_results.rds`，所以单条 gseaplot2 不需要重跑 GSEA。旧项目若没有这个 `.rds`，`DO_GSEA_TERMS` 会提示并跳过；确需补算时新建 run 并记录父 run，不在旧目录重跑。
-
-## RNAseq_lib 的定位
-
-脚本按以下顺序寻找 `RNAseq_lib/`:
-1. 环境变量 `RNASEQ_LIB_DIR`（最高优先级）
-2. 调用目录或 runner 同目录下的 `RNAseq_lib`
-3. runner 所在 git 仓库根目录的 `RNAseq_lib`（通过 rprojroot)
-4. runner 上级目录的 `RNAseq_lib`
-
-真实项目与 backend 分开保存，显式 `export RNASEQ_LIB_DIR=/path/to/pinned/backend/RNAseq_lib`，避免数据输出进入共享模板或随 backend 更新改变环境。
+`workflow_status.csv` 记录全部阶段，ORA 另有 `ORA_job_status.csv`。失败、
+未完成或缺少必要状态时不能导出为完成交付；`empty`、`not_applicable`、
+`disabled` 保留真实含义。运行成功不替代科学审阅。旧 run 没有新状态记录时，
+不能补造状态以绕过验收。
 
 ## 批量跑多个项目
 
@@ -115,15 +137,12 @@ Rscript visualize_results.R
 中的新目录执行模式，并保存各自日志与退出状态。并行调度必须逐任务汇总
 失败，不能仅凭后台任务已结束就宣布全部成功；随后检查必要产物和跳过的步骤。
 
-## 什么时候回到 notebook?
+## notebook 中的审阅
 
-- 想**换一组 gene set 重新做 GSVA** 并立刻看 heatmap/boxplot;
-- 想对某个特定基因/通路做**一次性定制图**;
-- 想逐 cell 检查中间对象（`vsd_mat`、`res_list`、`gsea_results`)。
+可以从第一步就使用 `RNAseq_General.ipynb`，逐阶段查看 `wf$data` 和输出。
+`RNAseq_General_RunReview` 保留为可选兼容/审阅工具，不要求每个项目额外
+创建第二本 notebook。常规补图、阈值展开、局部重算和结果打包使用共享接口；
+只有研究特有的新对比或新方法才增加项目实现。
 
-`run_analysis.R` 已把 `vsd_matrix.csv`、`colData.csv`、`DEG_results.Rdata`、`step0-input.Rdata` 都存到 `1-DEG/`,notebook 或下游模板（WGCNA/TimeCourse）可直接读取这些中间结果，无需重跑。
-
-General 提供两类 notebook：`RNAseq_General.ipynb` 是可独立完整执行的流程；
-`RNAseq_General_RunReview.ipynb` 只读一个已完成的 `RUN_DIR`，把后续基因、
-基因集和可视化调整写到独立 `REVIEW_OUTDIR`。真实项目常规生产以 CLI run
-为统计事实来源，审阅 notebook 不修改该 run。
+`1-DEG/vsd_matrix.csv`、`colData.csv` 及保存对象仍可供 WGCNA、TimeCourse
+等下游使用；TME 则需要原始 counts 与长度计算的 TPM，不能使用 VST 替代。

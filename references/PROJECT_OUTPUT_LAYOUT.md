@@ -4,31 +4,43 @@
 
 Use `bulk-rnaseq-analysis` to inspect the input scale, sample design, and
 research question, then select the backend and create a project-specific
-configuration. For routine local bulk RNA-seq, prefer the General command-line
-runner as the reproducible execution entry point. Copy a notebook only when an
-interactive, auditable exploration is genuinely useful.
+configuration. General's notebook is the interactive interface; its CLI runs
+the same 14 stages in batch. Both produce formal runs under the
+[General workflow contract](GENERAL_WORKFLOW.md). The other five topic
+notebooks/runners retain their existing interfaces; their parity has not been
+unified by this General change.
 
 Keep two explicit output layers:
 
 ```text
+workflows/bulk-rnaseq/             new v2 workflow-owned source
+  config/ scripts/ notebooks/     configuration, custom methods, interactive source
 analysis/
-  config/                         project-specific parameters and contrasts
-  scripts/                        copied/adapted runner and focused analyses
-  notebooks/                      source notebooks only; no bulk output
   runs/<run_id>/                  complete backend-native run bundle
     0-Config/ 1-DEG/ 2-GSEA/ 3-Visualization/ 4-TME/
     Analysis_summary.txt sessionInfo.txt run_manifest.csv
+    workflow_state.rds workflow_status.csv     General saved state/status
+  runs/<derivative_id>/            changed downstream stages and parent lineage
   runs/RUN_REGISTRY.csv           rebuilt index; duplicate/lifecycle overview
-  notebook_output/<analysis>/     exploratory notebook outputs only
-results/                          curated, canonical deliverables
-  tables/ figures/ reports/
-  report_assets/                  derived browser previews; rebuildable cache
+results/                          independently shareable General delivery
+  README.html MANIFEST.tsv
+  00_report/provenance/
+  01_qc/ 02_degs/ 03_ORA/ 04_GSEA/ 05_custom_genes/
+    tables/ figures/              matching threshold names where applicable
 ```
 
 All six production runners write the listed config snapshot, summary,
 `sessionInfo.txt`, and `run_manifest.csv`. The native run bundle preserves completeness and reproducibility. `results/`
-contains only reviewed tables, figures, and reports selected for scientific
-communication. Every curated artifact records its source run and source file.
+contains the complete standard module outputs plus source/checksum records;
+the reviewed narrative can emphasize selected findings. Do not force a choice
+between a concise report and complete deliverable tables/figures. Existing
+projects keep their established configuration locations without automatic
+migration.
+
+New native schema-v2 records include `path_base=run`: input/reference paths
+resolve against that native run, not the project root. Delivery `MANIFEST.tsv`
+paths resolve against `results/`, while `source_path` belongs to its named
+source run. The skills registration bridge checks these bases and hashes.
 
 ## Why `notebooks/` becomes messy
 
@@ -40,17 +52,19 @@ tables and figures are created beside the notebook. Adding a later curated
 
 Avoid this by setting one explicit run root before execution, verifying it in
 the first cell, and never treating `notebooks/` as an output root. A notebook
-copied into a project should be source code; full exploratory output belongs in
-`analysis/notebook_output/<analysis>/`, while production CLI bundles belong in
-`analysis/runs/<run_id>/`. A run-review notebook reads that CLI bundle and writes
-only its derivatives to a separate review directory.
+copied into a project remains the interactive source, while General notebook
+and CLI outputs both belong in `analysis/runs/<run_id>/`. A saved-state
+derivative has a separate ID and contains only changed downstream stages.
+The optional RunReview notebook is not required to make a notebook run formal.
 
 ## Ownership and duplication rules
 
-- One canonical owner per artifact. Compatibility names should be links or
-  manifest aliases, not byte-for-byte copies.
-- Versioned gene-set results (`v1`, `v2`) are legitimate when their registry,
-  checksum, and rationale are recorded.
+- One canonical analysis source per artifact. Physical delivery copies are
+  expected and carry source/checksum records; recipients must not need a
+  symbolic link into `analysis/runs/`. Do not edit delivery copies independently.
+- Use meaningful derivative IDs and register their parent, checksum and change
+  reason. The current delivery index should spare readers from searching a
+  sequence of unexplained `v1`, `v2` folders.
 - PNG report previews are derived assets; PDF/SVG files are figure masters.
 - Never overwrite a completed run. Use a new `run_id` and record backend
   revision, configuration hash, input checksums, session information, and
@@ -77,6 +91,24 @@ only its derivatives to a separate review directory.
   A figure manifest should record role, source table, dimensions, format, and
   QA status.
 
+## Export and share General results
+
+Run `tools/export_results.R RUN_DIR RESULTS_DIR [DERIVATIVE_DIR]` or use
+`export_results(run_dir, output_dir, derivative_dir = NULL)`. The exporter
+requires completed `finalize`, resolved stage statuses and no failed/incomplete
+ORA jobs. An absent/empty destination is accepted; a lone ordinary `README.md`
+from project scaffolding is preserved byte-for-byte. Other populated
+destinations and symbolic links are refused.
+
+The generated `README.html` navigates copied physical files. `MANIFEST.tsv`
+identifies each file's module, threshold, stage, source run/path and checksum.
+For a derivative, its parent state must match; recomputed stages replace old
+artifacts as a group, so removed tiers and empty recalculations do not retain
+stale plots. Copy the whole delivery folder for sharing. Original HTML/Rmd and
+model caches are excluded; a project narrative report needs its own reviewed,
+self-contained package. These rules describe new General runs with recorded
+status, not automatic certification of legacy or topic runs.
+
 ## Lesson from `202607XXR_RPE`
 
 The project is scientifically coherent and its curated `results/` layer is
@@ -87,5 +119,5 @@ Some root-level PDFs are compatibility copies, while `report_assets/` contains
 intentional HTML previews. The problem is therefore output ownership and
 naming—not a broken differential-analysis design.
 
-For future projects, route standard execution through the CLI runner, reserve
-notebooks for exploration, and declare the two output layers from day one.
+For future projects, declare the native run and physical delivery layers from
+day one, regardless of whether General is executed through notebook or CLI.

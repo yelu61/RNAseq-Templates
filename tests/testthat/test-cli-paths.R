@@ -62,6 +62,11 @@ test_that("production report blocks resolve their template from the backend outs
   expected <- normalizePath(file.path(root, "reports", "analysis_report.qmd"))
   for (topic in c("General", "Limma_Voom", "WGCNA", "TME", "TimeCourse", "TCGA_GEO")) {
     expressions <- parse(file.path(root, "templates", topic, "run_analysis.R"))
+    if (topic == "General") {
+      pipeline_env <- new.env()
+      sys.source(file.path(root, "templates", "General", "pipeline.R"), pipeline_env)
+      expressions <- as.list(pipeline_env$general_stage_code$report)[-1]
+    }
     report_blocks <- Filter(function(expr) {
       is.call(expr) && identical(expr[[1]], as.name("if")) &&
         identical(expr[[2]], quote(isTRUE(GENERATE_HTML_REPORT)))

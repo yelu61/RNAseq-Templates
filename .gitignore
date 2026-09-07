@@ -38,6 +38,12 @@ sessionInfo.txt
 # CIBERSORT works on a fresh clone and its test runs on CI.
 !references/CIBERSORT/cibersort_mouse_22.csv
 
+# Small synthetic-workflow validation records belong with the acceptance notes.
+!references/validation/2026-09-07-workflow/ora-job-status.csv
+!references/validation/2026-09-07-workflow/report-validation.csv
+!references/validation/2026-09-07-workflow/source-checksums.tsv
+!references/validation/2026-09-07-workflow/sessionInfo.txt
+
 # Local/editor files
 .DS_Store
 .Rhistory

@@ -24,43 +24,158 @@ make_entrez_ranked_list <- function(gene_list, org_db) {
   sort(entrez_list, decreasing = TRUE)
 }
 
-run_go_ora <- function(symbols, org_db, universe, ont = "ALL", p_cutoff = 0.05, q_cutoff = 0.2, min_genes = 5) {
-  mapped <- map_symbols_to_entrez(symbols, org_db)
-  if (nrow(mapped) < min_genes) {
-    message("GO ORA skipped: only ", nrow(mapped), " mapped Entrez IDs (min_genes = ", min_genes, ")")
-    return(NULL)
+# Frozen references contain Entrez IDs. Tables may be data frames or CSV/TSV
+# paths; an RDS may contain a GSON, TERM2GENE table, or the named list below.
+# TERM2NAME may include ONTOLOGY to freeze BP/CC/MF assignment with GO terms.
+resolve_enrichment_reference <- function(reference) {
+  read_table <- function(x) {
+    if (is.character(x) && length(x) == 1L) {
+      x <- if (grepl("[.]csv$", x, ignore.case = TRUE)) {
+        utils::read.csv(x, stringsAsFactors = FALSE, colClasses = "character")
+      } else {
+        utils::read.delim(x, stringsAsFactors = FALSE, colClasses = "character")
+      }
+    }
+    if (!is.data.frame(x) || ncol(x) < 2L) stop("Reference tables require at least two columns.")
+    x
   }
-  tryCatch(clusterProfiler::enrichGO(
-    gene = mapped$ENTREZID,
-    universe = universe,
-    OrgDb = org_db,
-    ont = ont,
-    pAdjustMethod = "BH",
-    pvalueCutoff = p_cutoff,
-    qvalueCutoff = q_cutoff,
-    readable = TRUE
-  ), error = function(e) {
-    message("GO ORA skipped because enrichGO failed: ", conditionMessage(e))
-    NULL
-  })
+  if (is.character(reference) && length(reference) == 1L) {
+    reference <- if (grepl("[.]rds$", reference, ignore.case = TRUE)) readRDS(reference) else read_table(reference)
+  }
+  # Finalized runs snapshot this resolved form so both the gene membership and
+  # explicit GO ontology assignments can be reused without external table paths.
+  if (is.list(reference) && inherits(reference$reference, "GSON")) {
+    resolved <- resolve_enrichment_reference(reference$reference)
+    resolved$ontology <- reference$ontology
+    return(resolved)
+  }
+  if (inherits(reference, "GSON")) {
+    if (length(reference@keytype) && !tolower(reference@keytype) %in% c("entrezid", "kegg", "ncbi-geneid")) {
+      stop("Frozen enrichment reference must use Entrez gene IDs.")
+    }
+    return(list(reference = reference, ontology = NULL))
+  }
+  if (is.data.frame(reference)) reference <- list(TERM2GENE = reference)
+  if (!is.list(reference) || is.null(reference$TERM2GENE)) {
+    stop("Frozen reference requires a GSON or list(TERM2GENE = ..., TERM2NAME = ...).")
+  }
+  mapping <- read_table(reference$TERM2GENE)[, 1:2, drop = FALSE]
+  names(mapping) <- c("gsid", "gene")
+  mapping[] <- lapply(mapping, as.character)
+  if (anyNA(mapping) || any(!nzchar(mapping$gsid)) || any(!nzchar(mapping$gene))) {
+    stop("Frozen TERM2GENE must not contain missing or empty term/gene IDs.")
+  }
+  mapping <- unique(mapping)
+  labels <- if (is.null(reference$TERM2NAME)) {
+    data.frame(gsid = unique(mapping$gsid), name = unique(mapping$gsid))
+  } else read_table(reference$TERM2NAME)
+  ontology <- if ("ONTOLOGY" %in% names(labels)) stats::setNames(as.character(labels$ONTOLOGY), labels[[1]]) else NULL
+  labels <- labels[, 1:2, drop = FALSE]
+  names(labels) <- c("gsid", "name")
+  labels[] <- lapply(labels, as.character)
+  if (anyDuplicated(labels$gsid)) stop("Frozen TERM2NAME must have unique term IDs.")
+  list(reference = gson::gson(mapping, gsid2name = labels, keytype = "ENTREZID"), ontology = ontology)
 }
 
-run_kegg_ora <- function(symbols, org_db, universe, organism, p_cutoff = 0.05, min_genes = 5) {
-  mapped <- map_symbols_to_entrez(symbols, org_db)
-  if (nrow(mapped) < min_genes) {
-    message("KEGG ORA skipped: only ", nrow(mapped), " mapped Entrez IDs (min_genes = ", min_genes, ")")
-    return(NULL)
+# Preserve enrichGO's separate BP/CC/MF testing families when ont = ALL.
+run_frozen_go_ora <- function(mapped, org_db, universe, frozen, ont, p_cutoff, q_cutoff) {
+  reference <- frozen$reference
+  ids <- unique(reference@gsid2gene$gsid)
+  ontology <- frozen$ontology
+  if (is.null(ontology)) ontology <- AnnotationDbi::Ontology(GO.db::GOTERM)
+  ontology <- ontology[ids]
+  if (anyNA(ontology) || any(!ontology %in% c("BP", "CC", "MF"))) {
+    stop("Frozen GO reference needs BP/CC/MF assignments in TERM2NAME$ONTOLOGY for unknown GO IDs.")
   }
-  tryCatch(clusterProfiler::enrichKEGG(
-    gene = mapped$ENTREZID,
-    universe = universe,
-    organism = organism,
-    pAdjustMethod = "BH",
-    pvalueCutoff = p_cutoff
-  ), error = function(e) {
-    message("KEGG ORA skipped because enrichKEGG failed: ", conditionMessage(e))
-    NULL
+  names(ontology) <- ids
+  selected <- if (ont == "ALL") c("BP", "CC", "MF") else ont
+  results <- lapply(selected, function(branch) {
+    branch_ids <- ids[ontology == branch]
+    if (!length(branch_ids)) return(NULL)
+    branch_reference <- reference
+    branch_reference@gsid2gene <- reference@gsid2gene[reference@gsid2gene$gsid %in% branch_ids, , drop = FALSE]
+    result <- clusterProfiler::enricher(gene = mapped$ENTREZID, universe = universe,
+      gson = branch_reference, pAdjustMethod = "BH", pvalueCutoff = p_cutoff, qvalueCutoff = q_cutoff)
+    if (!is.null(result)) result@result$ONTOLOGY <- rep(branch, nrow(result@result))
+    result
   })
+  results <- Filter(Negate(is.null), results)
+  if (!length(results)) return(NULL)
+  result <- results[[1]]
+  result@result <- dplyr::bind_rows(lapply(results, as.data.frame))
+  result@geneSets <- unlist(lapply(results, function(x) x@geneSets), recursive = FALSE)
+  result@keytype <- "ENTREZID"
+  result@ontology <- ont
+  clusterProfiler::setReadable(result, org_db, keyType = "ENTREZID")
+}
+
+ora_job_result <- function(result = NULL, status = "empty", reason = "", mapped_genes = NA_integer_, error = NULL) {
+  list(result = result, status = status, reason = reason, mapped_genes = mapped_genes,
+       terms = if (status == "failed") NA_integer_ else if (is.null(result)) 0L else nrow(as.data.frame(result)),
+       error = error)
+}
+
+run_ora_job <- function(symbols, org_db, universe, database, organism = NULL,
+                        ont = "ALL", p_cutoff = 0.05, q_cutoff = 0.2,
+                        min_genes = 5, reference = NULL, enabled = TRUE) {
+  if (!isTRUE(enabled)) return(ora_job_result(status = "disabled", reason = "Disabled in configuration."))
+  tryCatch({
+    mapped <- map_symbols_to_entrez(symbols, org_db)
+    n_mapped <- nrow(mapped)
+    if (n_mapped < min_genes) {
+      return(ora_job_result(status = "not_applicable", mapped_genes = n_mapped,
+        reason = paste0("Only ", n_mapped, " mapped Entrez IDs; min_genes = ", min_genes, ".")))
+    }
+    if (!is.null(universe) && !length(intersect(mapped$ENTREZID, universe))) {
+      return(ora_job_result(status = "not_applicable", mapped_genes = n_mapped,
+        reason = "No selected genes overlap the analysis universe."))
+    }
+    if (!is.null(reference)) {
+      frozen <- resolve_enrichment_reference(reference)
+      if (!length(intersect(mapped$ENTREZID, frozen$reference@gsid2gene$gene))) {
+        return(ora_job_result(status = "not_applicable", mapped_genes = n_mapped,
+          reason = "No selected genes overlap the frozen reference."))
+      }
+      result <- if (database == "GO") {
+        run_frozen_go_ora(mapped, org_db, universe, frozen, ont, p_cutoff, q_cutoff)
+      } else {
+        clusterProfiler::enricher(gene = mapped$ENTREZID, universe = universe,
+          gson = frozen$reference, pAdjustMethod = "BH", pvalueCutoff = p_cutoff, qvalueCutoff = q_cutoff)
+      }
+    } else if (database == "GO") {
+      result <- clusterProfiler::enrichGO(gene = mapped$ENTREZID, universe = universe,
+        OrgDb = org_db, ont = ont, pAdjustMethod = "BH", pvalueCutoff = p_cutoff,
+        qvalueCutoff = q_cutoff, readable = TRUE)
+    } else {
+      result <- clusterProfiler::enrichKEGG(gene = mapped$ENTREZID, universe = universe,
+        organism = organism, pAdjustMethod = "BH", pvalueCutoff = p_cutoff, qvalueCutoff = q_cutoff)
+    }
+    if (is.null(result) || nrow(as.data.frame(result)) == 0L) {
+      ora_job_result(result, "empty", "No terms returned at the configured enrichment cutoffs.", n_mapped)
+    } else ora_job_result(result, "completed", mapped_genes = n_mapped)
+  }, error = function(e) ora_job_result(status = "failed", reason = conditionMessage(e), error = e))
+}
+
+# Default calls still return the enrichment object or NULL for empty/inapplicable
+# jobs. Failures propagate; batch callers request structured outcomes to persist
+# every failed job and its real error before deciding whether a run can pass.
+run_go_ora <- function(symbols, org_db, universe, ont = "ALL", p_cutoff = 0.05, q_cutoff = 0.2,
+                       min_genes = 5, reference = NULL, return_status = FALSE, enabled = TRUE) {
+  ont <- match.arg(toupper(ont), c("ALL", "BP", "MF", "CC"))
+  job <- run_ora_job(symbols, org_db, universe, "GO", ont = ont, p_cutoff = p_cutoff,
+    q_cutoff = q_cutoff, min_genes = min_genes, reference = reference, enabled = enabled)
+  if (return_status) return(job)
+  if (!is.null(job$error)) stop(job$error)
+  job$result
+}
+
+run_kegg_ora <- function(symbols, org_db, universe, organism, p_cutoff = 0.05, min_genes = 5,
+                         reference = NULL, return_status = FALSE, enabled = TRUE) {
+  job <- run_ora_job(symbols, org_db, universe, "KEGG", organism = organism,
+    p_cutoff = p_cutoff, min_genes = min_genes, reference = reference, enabled = enabled)
+  if (return_status) return(job)
+  if (!is.null(job$error)) stop(job$error)
+  job$result
 }
 
 # Keep every returned row for audit; validity and BH significance are separate.
@@ -172,52 +287,67 @@ run_gsea_with_reference <- function(entrez_list, reference, min_size = 10,
   result
 }
 
-run_go_gsea <- function(entrez_list, org_db, ont = "ALL", min_size = 10, max_size = 500, p_cutoff = 0.05, seed = 123) {
+run_go_gsea <- function(entrez_list, org_db, ont = "ALL", min_size = 10, max_size = 500,
+                        p_cutoff = 0.05, seed = 123, reference = NULL) {
   if (length(entrez_list) < min_size) {
     message("GO GSEA skipped: ranked list length ", length(entrez_list), " (min_size = ", min_size, ")")
     return(NULL)
   }
   ont <- match.arg(toupper(ont), c("ALL", "BP", "MF", "CC"))
-  tryCatch({
+  if (is.null(reference)) {
     reference <- clusterProfiler::gson_GO(org_db, keytype = "ENTREZID", ont = ont)
-    result <- run_gsea_with_reference(entrez_list, reference, min_size, max_size, p_cutoff, seed)
-    if (!is.null(result)) {
-      result@organism <- reference@species
-      result@setType <- ont
-      result@keytype <- "ENTREZID"
-      result@result$ONTOLOGY <- unname(AnnotationDbi::Ontology(GO.db::GOTERM)[result@result$ID])
+    ontology <- AnnotationDbi::Ontology(GO.db::GOTERM)
+  } else {
+    frozen <- resolve_enrichment_reference(reference)
+    reference <- frozen$reference
+    ontology <- frozen$ontology
+    if (is.null(ontology)) ontology <- AnnotationDbi::Ontology(GO.db::GOTERM)
+    ids <- unique(reference@gsid2gene$gsid)
+    if (anyNA(ontology[ids]) || any(!ontology[ids] %in% c("BP", "CC", "MF"))) {
+      stop("Frozen GO reference needs BP/CC/MF assignments in TERM2NAME$ONTOLOGY for unknown GO IDs.")
     }
-    result
-  }, error = function(e) {
-    message("GO GSEA skipped because analysis failed: ", conditionMessage(e))
-    NULL
-  })
+    if (ont != "ALL") {
+      keep <- ids[ontology[ids] == ont]
+      reference@gsid2gene <- reference@gsid2gene[reference@gsid2gene$gsid %in% keep, , drop = FALSE]
+    }
+  }
+  result <- run_gsea_with_reference(entrez_list, reference, min_size, max_size, p_cutoff, seed)
+  if (!is.null(result)) {
+    if (length(reference@species)) result@organism <- reference@species
+    result@setType <- ont
+    result@keytype <- "ENTREZID"
+    result@result$ONTOLOGY <- unname(ontology[result@result$ID])
+  }
+  result
 }
 
-run_kegg_gsea <- function(entrez_list, organism, min_size = 10, max_size = 500, p_cutoff = 0.05, seed = 123) {
+run_kegg_gsea <- function(entrez_list, organism, min_size = 10, max_size = 500,
+                          p_cutoff = 0.05, seed = 123, reference = NULL) {
   if (length(entrez_list) < min_size) {
     message("KEGG GSEA skipped: ranked list length ", length(entrez_list), " (min_size = ", min_size, ")")
     return(NULL)
   }
-  tryCatch({
-    reference <- if (inherits(organism, "GSON")) organism else clusterProfiler::gson_KEGG(organism)
-    result <- run_gsea_with_reference(entrez_list, reference, min_size, max_size, p_cutoff, seed)
-    if (!is.null(result)) {
-      result@organism <- reference@species
-      result@setType <- "KEGG"
-      result@keytype <- reference@keytype
-    }
-    result
-  }, error = function(e) {
-    message("KEGG GSEA skipped because analysis failed: ", conditionMessage(e))
-    NULL
-  })
+  reference <- if (!is.null(reference)) resolve_enrichment_reference(reference)$reference else {
+    if (inherits(organism, "GSON")) organism else clusterProfiler::gson_KEGG(organism)
+  }
+  result <- run_gsea_with_reference(entrez_list, reference, min_size, max_size, p_cutoff, seed)
+  if (!is.null(result)) {
+    if (length(reference@species)) result@organism <- reference@species
+    result@setType <- "KEGG"
+    if (length(reference@keytype)) result@keytype <- reference@keytype
+  }
+  result
 }
 
-run_threshold_ora <- function(res_list, threshold_grid, org_db, universe, organism, pvalue_column = "padj", lfc_column = "log2FoldChange", outdir = "2-GSEA", plotdir = "3-Visualization") {
+run_threshold_ora <- function(res_list, threshold_grid, org_db, universe, organism,
+                               pvalue_column = "padj", lfc_column = "log2FoldChange",
+                               outdir = "2-GSEA", plotdir = "3-Visualization",
+                               go_reference = NULL, kegg_reference = NULL,
+                               enabled = TRUE, min_genes = 5, run_kegg = TRUE) {
   dir.create(outdir, showWarnings = FALSE, recursive = TRUE)
   dir.create(plotdir, showWarnings = FALSE, recursive = TRUE)
   summary_rows <- list()
+  status_rows <- list()
   ora_results <- list()
 
   for (i in seq_len(nrow(threshold_grid))) {
@@ -229,93 +359,91 @@ run_threshold_ora <- function(res_list, threshold_grid, org_db, universe, organi
     ora_results[[th$name]] <- list()
 
     for (comp_name in names(res_list)) {
-      genes <- genes_for_enrichment(res_list[[comp_name]], th$p_cutoff, th$log2fc, pvalue_column = threshold_p_column(th, pvalue_column), lfc_column = lfc_column)
+      genes <- genes_for_enrichment(res_list[[comp_name]], th$p_cutoff, th$log2fc,
+        pvalue_column = threshold_p_column(th, pvalue_column), lfc_column = lfc_column)
       ora_results[[th$name]][[comp_name]] <- list()
-
-      ego <- run_go_ora(genes$sig, org_db = org_db, universe = universe)
-      if (!is.null(ego) && nrow(as.data.frame(ego)) > 0) {
-        utils::write.csv(as.data.frame(ego), file.path(th_outdir, paste0("GO_ORA_", comp_name, ".csv")), row.names = FALSE)
-        plot_enrich_suite_pdf(ego, file.path(th_plotdir, paste0("GO_ORA_", comp_name)), paste("GO ORA -", comp_name, "-", th$name))
-        ora_results[[th$name]][[comp_name]]$go <- ego
-        go_terms <- nrow(as.data.frame(ego))
-      } else {
-        go_terms <- 0
+      counts <- list()
+      for (database in c("GO", "KEGG")) {
+        direction_rows <- list()
+        for (direction in c("all", "up", "down")) {
+          selected <- genes[[if (direction == "all") "sig" else direction]]
+          suffix <- if (direction == "all") "" else paste0("_", toupper(direction))
+          key <- paste0(tolower(database), if (direction == "all") "" else paste0("_", direction))
+          job <- if (database == "GO") {
+            run_go_ora(selected, org_db, universe, min_genes = min_genes,
+              reference = go_reference, return_status = TRUE, enabled = enabled)
+          } else {
+            run_kegg_ora(selected, org_db, universe, organism, min_genes = min_genes,
+              reference = kegg_reference, return_status = TRUE, enabled = enabled && isTRUE(run_kegg))
+          }
+          if (job$status %in% c("completed", "empty")) {
+            prefix <- paste0(database, "_ORA", suffix, "_", comp_name)
+            # A successful empty analysis still writes a header-only result table.
+            table <- if (is.null(job$result) || ncol(as.data.frame(job$result)) == 0L) data.frame(
+              ID = character(), Description = character(), pvalue = numeric(),
+              p.adjust = numeric(), qvalue = numeric(), geneID = character(), Count = integer()
+            ) else as.data.frame(job$result)
+            export_error <- tryCatch({
+              utils::write.csv(table, file.path(th_outdir, paste0(prefix, ".csv")), row.names = FALSE)
+              if (job$terms > 0L) {
+                ora_results[[th$name]][[comp_name]][[key]] <- job$result
+                plot_enrich_suite_pdf(job$result, file.path(th_plotdir, prefix),
+                  paste(database, "ORA", toupper(direction), "-", comp_name, "-", th$name))
+              }
+              NULL
+            }, error = function(e) e)
+            if (!is.null(export_error)) {
+              job$status <- "failed"
+              job$reason <- paste0("Result export/plot failed: ", conditionMessage(export_error))
+            }
+          }
+          status_rows[[length(status_rows) + 1L]] <- data.frame(
+            threshold = th$name, comparison = comp_name, database = database,
+            direction = direction, status = job$status, reason = job$reason,
+            input_genes = length(selected), mapped_genes = job$mapped_genes,
+            terms = job$terms, stringsAsFactors = FALSE)
+          direction_rows[[direction]] <- length(status_rows)
+        }
+        up <- ora_results[[th$name]][[comp_name]][[paste0(tolower(database), "_up")]]
+        down <- ora_results[[th$name]][[comp_name]][[paste0(tolower(database), "_down")]]
+        if (!is.null(up) || !is.null(down)) {
+          plot_error <- tryCatch({
+            plot_enrich_bidirectional_barplot_pdf(up, down,
+              file.path(th_plotdir, paste0(database, "_ORA_bidirectional_", comp_name, ".pdf")),
+              paste(database, "ORA UP/DOWN -", comp_name, "-", th$name))
+            NULL
+          }, error = function(e) e)
+          if (!is.null(plot_error)) {
+            for (direction in c("up", "down")) {
+              j <- direction_rows[[direction]]
+              status_rows[[j]]$status <- "failed"
+              status_rows[[j]]$reason <- paste(status_rows[[j]]$reason,
+                paste0("Bidirectional plot failed: ", conditionMessage(plot_error)))
+            }
+          }
+        }
+        # Aggregate only completed analysis-and-export jobs. Detailed rows keep
+        # observed term counts when plotting fails, but summaries must not turn
+        # failures, disabled jobs or inapplicability into successful zero findings.
+        for (direction in names(direction_rows)) {
+          row <- status_rows[[direction_rows[[direction]]]]
+          key <- paste0(database, if (direction == "all") "" else paste0("_", direction), "_terms")
+          counts[[key]] <- if (row$status %in% c("completed", "empty")) row$terms else NA_integer_
+        }
       }
-
-      ego_up <- run_go_ora(genes$up, org_db = org_db, universe = universe)
-      ego_down <- run_go_ora(genes$down, org_db = org_db, universe = universe)
-      go_up_terms <- if (!is.null(ego_up) && nrow(as.data.frame(ego_up)) > 0) nrow(as.data.frame(ego_up)) else 0
-      go_down_terms <- if (!is.null(ego_down) && nrow(as.data.frame(ego_down)) > 0) nrow(as.data.frame(ego_down)) else 0
-      if (go_up_terms > 0) {
-        utils::write.csv(as.data.frame(ego_up), file.path(th_outdir, paste0("GO_ORA_UP_", comp_name, ".csv")), row.names = FALSE)
-        plot_enrich_suite_pdf(ego_up, file.path(th_plotdir, paste0("GO_ORA_UP_", comp_name)), paste("GO ORA UP -", comp_name, "-", th$name))
-        ora_results[[th$name]][[comp_name]]$go_up <- ego_up
-      }
-      if (go_down_terms > 0) {
-        utils::write.csv(as.data.frame(ego_down), file.path(th_outdir, paste0("GO_ORA_DOWN_", comp_name, ".csv")), row.names = FALSE)
-        plot_enrich_suite_pdf(ego_down, file.path(th_plotdir, paste0("GO_ORA_DOWN_", comp_name)), paste("GO ORA DOWN -", comp_name, "-", th$name))
-        ora_results[[th$name]][[comp_name]]$go_down <- ego_down
-      }
-      if (go_up_terms > 0 || go_down_terms > 0) {
-        plot_enrich_bidirectional_barplot_pdf(
-          ego_up, ego_down,
-          file.path(th_plotdir, paste0("GO_ORA_bidirectional_", comp_name, ".pdf")),
-          paste("GO ORA UP/DOWN -", comp_name, "-", th$name)
-        )
-      }
-
-      ekegg <- run_kegg_ora(genes$sig, org_db = org_db, universe = universe, organism = organism)
-      if (!is.null(ekegg) && nrow(as.data.frame(ekegg)) > 0) {
-        utils::write.csv(as.data.frame(ekegg), file.path(th_outdir, paste0("KEGG_ORA_", comp_name, ".csv")), row.names = FALSE)
-        plot_enrich_suite_pdf(ekegg, file.path(th_plotdir, paste0("KEGG_ORA_", comp_name)), paste("KEGG ORA -", comp_name, "-", th$name))
-        ora_results[[th$name]][[comp_name]]$kegg <- ekegg
-        kegg_terms <- nrow(as.data.frame(ekegg))
-      } else {
-        kegg_terms <- 0
-      }
-
-      ekegg_up <- run_kegg_ora(genes$up, org_db = org_db, universe = universe, organism = organism)
-      ekegg_down <- run_kegg_ora(genes$down, org_db = org_db, universe = universe, organism = organism)
-      kegg_up_terms <- if (!is.null(ekegg_up) && nrow(as.data.frame(ekegg_up)) > 0) nrow(as.data.frame(ekegg_up)) else 0
-      kegg_down_terms <- if (!is.null(ekegg_down) && nrow(as.data.frame(ekegg_down)) > 0) nrow(as.data.frame(ekegg_down)) else 0
-      if (kegg_up_terms > 0) {
-        utils::write.csv(as.data.frame(ekegg_up), file.path(th_outdir, paste0("KEGG_ORA_UP_", comp_name, ".csv")), row.names = FALSE)
-        plot_enrich_suite_pdf(ekegg_up, file.path(th_plotdir, paste0("KEGG_ORA_UP_", comp_name)), paste("KEGG ORA UP -", comp_name, "-", th$name))
-        ora_results[[th$name]][[comp_name]]$kegg_up <- ekegg_up
-      }
-      if (kegg_down_terms > 0) {
-        utils::write.csv(as.data.frame(ekegg_down), file.path(th_outdir, paste0("KEGG_ORA_DOWN_", comp_name, ".csv")), row.names = FALSE)
-        plot_enrich_suite_pdf(ekegg_down, file.path(th_plotdir, paste0("KEGG_ORA_DOWN_", comp_name)), paste("KEGG ORA DOWN -", comp_name, "-", th$name))
-        ora_results[[th$name]][[comp_name]]$kegg_down <- ekegg_down
-      }
-      if (kegg_up_terms > 0 || kegg_down_terms > 0) {
-        plot_enrich_bidirectional_barplot_pdf(
-          ekegg_up, ekegg_down,
-          file.path(th_plotdir, paste0("KEGG_ORA_bidirectional_", comp_name, ".pdf")),
-          paste("KEGG ORA UP/DOWN -", comp_name, "-", th$name)
-        )
-      }
-
-      summary_rows[[length(summary_rows) + 1]] <- data.frame(
-        Threshold = th$name,
-        Comparison = comp_name,
-        SignificantGenes = length(genes$sig),
-        UpGenes = length(genes$up),
-        DownGenes = length(genes$down),
-        GO_terms = go_terms,
-        GO_up_terms = go_up_terms,
-        GO_down_terms = go_down_terms,
-        KEGG_terms = kegg_terms,
-        KEGG_up_terms = kegg_up_terms,
-        KEGG_down_terms = kegg_down_terms,
-        stringsAsFactors = FALSE
-      )
+      summary_rows[[length(summary_rows) + 1L]] <- data.frame(
+        Threshold = th$name, Comparison = comp_name, SignificantGenes = length(genes$sig),
+        UpGenes = length(genes$up), DownGenes = length(genes$down), counts,
+        stringsAsFactors = FALSE)
+      # Persist after each comparison so a later interruption retains completed
+      # jobs and real failure messages for inspection.
+      utils::write.csv(dplyr::bind_rows(status_rows), file.path(outdir, "ORA_job_status.csv"), row.names = FALSE)
     }
   }
-
   summary_df <- dplyr::bind_rows(summary_rows)
+  status_df <- dplyr::bind_rows(status_rows)
   utils::write.csv(summary_df, file.path(outdir, "ORA_threshold_summary.csv"), row.names = FALSE)
-  list(results = ora_results, summary = summary_df)
+  list(results = ora_results, summary = summary_df, status = status_df)
 }
 
 # Convert a clusterProfiler enrichResult/gseaResult (or compareClusterResult)

@@ -24,14 +24,11 @@
   }
 })
 
-# Close any graphics devices left open by an earlier plotting call. Some plotting
-# paths (notably EnhancedVolcano/ggrepel via ggsave) can leak an open device; a
-# later function that opens its own device and draws with ComplexHeatmap then
-# fails at dev.off() with "写入失败"/"write failed". Closing strays first keeps
-# each helper self-contained and order-independent.
-.close_leaked_devices <- function() {
-  while (grDevices::dev.cur() > 1) {
-    try(grDevices::dev.off(), silent = TRUE)
+# Only close explicitly owned device IDs. Existing devices belong to the user
+# or notebook kernel; closing every open device interrupts their display state.
+.close_leaked_devices <- function(device_ids = integer()) {
+  for (device_id in intersect(device_ids, as.integer(grDevices::dev.list()))) {
+    try(grDevices::dev.off(which = device_id), silent = TRUE)
   }
   invisible(NULL)
 }
@@ -306,26 +303,24 @@ save_pdf_device <- function(filename, width = 7.2, height = 5.2, draw,
   # device is opened. The native sans alias avoids pheatmap/ComplexHeatmap
   # font-type failures on mixed macOS/headless setups.
   family <- if (is.null(base_family)) "sans" else resolve_publication_font(base_family)
-  before <- grDevices::dev.list()
-  before_ids <- if (is.null(before)) integer(0) else as.integer(before)
+  previous_device <- as.integer(grDevices::dev.cur())
+  owned_device <- integer()
   tmp <- tempfile(
     pattern = paste0(".", basename(filename), "."),
     tmpdir = dirname(filename), fileext = ".pdf"
   )
   on.exit({
-    current <- grDevices::dev.list()
-    extra_ids <- if (is.null(current)) integer(0) else setdiff(as.integer(current), before_ids)
-    for (device_id in rev(extra_ids)) {
-      try({
-        grDevices::dev.set(device_id)
-        grDevices::dev.off()
-      }, silent = TRUE)
+    .close_leaked_devices(owned_device)
+    if (previous_device %in% as.integer(grDevices::dev.list())) {
+      grDevices::dev.set(previous_device)
     }
     unlink(tmp)
   }, add = TRUE)
   .publication_pdf_device(tmp, width = width, height = height, bg = bg, family = family)
+  owned_device <- as.integer(grDevices::dev.cur())
   draw()
-  grDevices::dev.off()
+  grDevices::dev.off(which = owned_device)
+  owned_device <- integer()
   .promote_validated_figure(tmp, filename)
   invisible(filename)
 }
@@ -414,6 +409,7 @@ plot_sample_distance_pdf <- function(vsd, filename) {
   rownames(sample_dist_matrix) <- colnames(vsd)
   colnames(sample_dist_matrix) <- colnames(vsd)
   colors <- grDevices::colorRampPalette(rev(RColorBrewer::brewer.pal(9, "Blues")))(255)
+  previous_device <- as.integer(grDevices::dev.cur())
   p <- pheatmap::pheatmap(
     sample_dist_matrix,
     clustering_distance_rows = sample_dists,
@@ -427,6 +423,7 @@ plot_sample_distance_pdf <- function(vsd, filename) {
     border_color = NA,
     silent = TRUE
   )
+  if (previous_device %in% as.integer(grDevices::dev.list())) grDevices::dev.set(previous_device)
   save_pdf_device(filename, width = 7.2, height = 5.4, draw = function() {
     grid::grid.newpage()
     grid::grid.draw(p$gtable)
@@ -463,6 +460,7 @@ plot_sample_correlation_pdf <- function(sample_qc, filename) {
   sample_cor <- attr(sample_qc, "sample_cor")
   if (is.null(sample_cor)) return(invisible(NULL))
   diag(sample_cor) <- 1
+  previous_device <- as.integer(grDevices::dev.cur())
   p <- pheatmap::pheatmap(
     sample_cor,
     color = grDevices::colorRampPalette(rev(RColorBrewer::brewer.pal(9, "RdBu")))(255),
@@ -471,6 +469,7 @@ plot_sample_correlation_pdf <- function(sample_qc, filename) {
     border_color = NA,
     silent = TRUE
   )
+  if (previous_device %in% as.integer(grDevices::dev.list())) grDevices::dev.set(previous_device)
   save_pdf_device(filename, width = 7.2, height = 5.4, draw = function() {
     grid::grid.newpage()
     grid::grid.draw(p$gtable)
@@ -654,7 +653,6 @@ plot_expression_heatmap_pdf <- function(mat, filename, title = NULL, group = NUL
     if (isTRUE(column_split)) split_vec <- group
   }
 
-  .close_leaked_devices()
   ht <- ComplexHeatmap::Heatmap(
     plot_mat,
     name = heatmap_name,
@@ -902,7 +900,7 @@ pairwise_effect_table <- function(data, value_col, group_col, comparisons = NULL
     facets <- if (is.null(facet_col)) NA_character_ else unique(as.character(stat_tbl[[facet_col]]))
     for (facet in facets) {
       stat_idx <- if (is.null(facet_col)) seq_len(nrow(stat_tbl)) else which(as.character(stat_tbl[[facet_col]]) == facet)
-      plot_values <- if (is.null(facet_col)) data[[value_col]] else data[as.character(data[[facet_col]]) == facet, value_col]
+      plot_values <- if (is.null(facet_col)) data[[value_col]] else data[[value_col]][as.character(data[[facet_col]]) == facet]
       plot_values <- plot_values[is.finite(plot_values)]
       if (length(plot_values) == 0) next
       value_range <- range(plot_values)

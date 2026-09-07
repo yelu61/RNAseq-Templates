@@ -1,12 +1,16 @@
-# 生产 Runner 参数速查表 (Parameter Reference)
+# 分析配置参数速查表 (Parameter Reference)
 
-本文件以 `templates/<Topic>/config.R` 的生产 runner 参数为准。Notebook
-用于交互探索，少数演示默认值可能不同；遇到差异时以对应 runner config
-和 `0-Config/analysis_config_used.R` 启动配置为配置来源。启动快照早于配对公式、
-时间顺序等自动推断；实际模型查 `Analysis_summary.txt` / 保存的模型对象，最终
-样本查 `colData.csv` / QC，其他推断值查结果对象和日志，不把启动值当最终拟合值。
+本文件以 `templates/<Topic>/config.R` 为配置来源。General notebook 与 CLI
+共用项目配置及 14 阶段实现，均可完成正式运行，见
+[General 工作流合同](GENERAL_WORKFLOW.md)。其他五类专题 notebook/runner
+尚未统一，应按对应 config、实际保存对象和输出核对差异。
 
-## General runner
+General 在阶段完成后保存有效配置至 `0-Config/analysis_config_used.R`。
+实际模型仍应查 `Analysis_summary.txt` / 保存对象，最终样本查 `colData.csv`
+和 QC；专题模板的启动快照可能早于配对公式、时间顺序等推断，不将初始值
+等同于最终拟合值。
+
+## General 共享配置（notebook / CLI）
 
 | 参数名 | 类型 | 默认值 | 说明 |
 |--------|------|--------|------|
@@ -23,23 +27,47 @@
 | `PAIR_ID` | character vector/NULL | `NULL` | 配对 ID，设置后自动改为配对设计公式 |
 | `SAMPLE_EXCLUDE` | character vector | `character(0)` | 要排除的样本名 |
 | `COMPARISONS` | list of 3-element vectors | — | 每个比较：`c(name, treatment, control)` |
-| `THRESHOLD_GRID` | data.frame | strict/standard/loose | 多阈值 DEG 网格，必须含 `name/p_cutoff/log2fc`；可选 `p_column` 按层指定 `padj` 或仅探索用的 `pvalue` |
-| `DEFAULT_THRESHOLD` | character | `"standard"` | 默认阈值名，必须是 THRESHOLD_GRID$name 之一 |
+| `THRESHOLD_GRID` | data.frame | strict/standard/loose | 完整阈值网格，必须含 `name/p_cutoff/log2fc`，名称唯一且适合文件路径；可选 `p_column` 指定 `padj` 或探索用 `pvalue`。每层执行适用 DEG/ORA/交集及可视化 |
+| `DEFAULT_THRESHOLD` | character | `"standard"` | 优先展示阈值名，必须在网格内；不限制其他层的执行 |
 | `DEG_PVALUE_COLUMN` | character | `"padj"` | 用于 DEG 判断的 P 值列 |
 | `DEFAULT_DEG_PVALUE_COLUMN` | character | 由默认阈值解析 | 默认层实际使用的 P 值列；由该行 `p_column` 覆盖，否则继承 `DEG_PVALUE_COLUMN` |
 | `DEG_LFC_COLUMN` | character | `"log2FoldChange_raw"` | 用于 DEG 判断的 LFC 列；可改为 shrunken 做更保守展示 |
 | `GSEA_RANK_COLUMN` | character | `"stat"` | GSEA 排序列 |
+| `DESEQ_ALPHA` | numeric | `0.1` | DESeq2 结果提取的固定 independent-filtering alpha，不从 `THRESHOLD_GRID` 最大 P 阈值推导；改变此模型结果参数需新建完整分析 |
+| `ANALYSIS_SEED` | integer | `123L` | 分析随机种子 |
+| `PAIRWISE_TEST_METHOD` | character | `"t.test"` | GSVA/选定基因比较使用的方法；继承 `COMPARISONS` 与配对信息 |
 | `PAIRWISE_P_ADJUST_METHOD` | character | `"BH"` | GSVA/单基因两两比较图的 P 值校正方法 |
 | `MIN_COUNT` | numeric | `10` | 低表达过滤阈值 |
 | `DESIGN_FORMULA` | formula | `~ condition` | DESeq2 设计公式；设置 `PAIR_ID` 后 runner 覆盖为 `~ pair_id + condition`，不保留额外 batch 项 |
 | `RUN_TF_ANALYSIS` | logical | `FALSE` | 是否运行 DoRothEA/VIPER TF 活性分析 |
-| `RUN_COMPARECLUSTER` | logical | `TRUE` | 是否运行 compareCluster（≥3 组才有效） |
+| `TF_P_CUTOFF` | numeric | `0.05` | TF 活性结果 `adj.P.Val` 的独立筛选阈值，不随 DEG 网格或默认层变化 |
+| `TF_LFC_CUTOFF` | numeric | `1.0` | TF 活性结果绝对 `logFC` 的独立筛选阈值，不沿用 DEG 默认层 LFC |
+| `RUN_ORA` | logical | `TRUE` | 执行完整阈值 ORA；关闭时记录 disabled |
+| `RUN_GSEA` | logical | `TRUE` | 执行全排序 GSEA，每个比较计算一次，不按 DEG 阈值重复 |
+| `RUN_GSVA` | logical | `TRUE` | 执行自定义基因集 GSVA；基因集固定时跨阈值共享 |
+| `RUN_KEGG` | logical | `TRUE` | 同时控制 ORA/GSEA 中的 KEGG；关闭为明确 disabled，调用失败不是空结果 |
+| `GO_REFERENCE` | table/list/GSON/path/NULL | `NULL` | 冻结 Entrez 基因集参考；NULL 使用本地 OrgDb。具体格式见下文 |
+| `KEGG_REFERENCE` | table/list/GSON/path/NULL | `NULL` | 冻结 Entrez 基因集参考；NULL 使用在线 KEGG，未捕获参考时不具备完整重复判定条件 |
+| `GROUP_COLORS` | named character vector/NULL | `NULL` | 必须命名覆盖全部 `GROUP_LEVELS`；NULL 自动生成。派生变更重绘常规 DEG、选定/自定义基因和 GSVA 图，复用原 GSVA scores；不扩展至 TME 配色 |
+| `RUN_COMPARECLUSTER` | logical | `TRUE` | 每个阈值从已保存 ORA 结果生成多比较视图，至少两个适用比较 |
 | `EXPORT_EXCEL` | logical | `TRUE` | 是否输出 `1-DEG/DEG_results.xlsx` |
 | `GENERATE_HTML_REPORT` | logical | `TRUE` | 是否渲染统一 HTML 报告 `RNAseq_report.html`（无 quarto CLI 时自动回退 rmarkdown 渲染 `.Rmd` 双胞胎模板） |
 | `REPORT_TITLE` | character | `"RNA-seq Analysis Report"` | HTML 报告标题 |
 | `SCAFFOLD_REPORT_INTERPRETATION` | logical | `FALSE` | 首次需要项目说明时设为 TRUE，创建不覆盖的 `report_interpretation/<section>.md` 注释骨架 |
 
 `p_column = "pvalue"` 的层只用于假设生成，不能作为项目主结论阈值；相应 ORA 必须由 adjusted-P 层或 GSEA/GSVA 等等级证据确认。
+
+全基因表 `1-DEG/all_genes/` 只写一次；阈值目录的 `DEG_results_*.csv`
+是过滤后的 DEG，`1-DEG/marked/<threshold>/` 保存带该层标记的全基因表。
+空 DEG/富集结果保留表头和原因。增加或修改筛选层通过派生流程重算下游，
+不改变固定的 `DESEQ_ALPHA`、TF 阈值或全排序 GSEA。
+
+冻结参考可用两列 `TERM2GENE` data.frame、CSV/TSV 路径、GSON 对象，或
+`list(TERM2GENE = ..., TERM2NAME = ...)`；也可提供包含这些对象的 RDS。
+前两列分别表示 term ID 与 Entrez gene ID；`TERM2NAME` 前两列是 term ID
+和名称。冻结 GO BP/CC/MF 分支时可加 `TERM2NAME$ONTOLOGY`，未知 GO ID
+缺少分支信息会报错。保留参考来源、版本和校验和，不以“文件存在”代替
+物种和 ID 类型校验。
 
 `PAIR_ID` 与 `BATCH_VECTOR` 同时设置不代表模型同时调整了两者；以实际拟合的
 design 为准。需要配对加批次或交互项时，应单独审查项目模型。

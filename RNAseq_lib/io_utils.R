@@ -311,7 +311,7 @@ write_preprocessing_summary <- function(summary_file, rows) {
 }
 
 # Export multi-threshold DEG results to an Excel workbook.
-# Each threshold becomes a sheet; each sheet contains all comparisons with a Comparison column.
+# Each threshold sheet contains selected Up/Down genes from all comparisons.
 # An additional "Summary" sheet reports DEG counts per threshold/comparison.
 write_deg_excel <- function(deg_by_threshold, outdir = "1-DEG", filename = "DEG_results.xlsx") {
   if (!requireNamespace("openxlsx", quietly = TRUE)) {
@@ -346,17 +346,16 @@ write_deg_excel <- function(deg_by_threshold, outdir = "1-DEG", filename = "DEG_
   for (th_name in names(deg_by_threshold)) {
     sheet_name <- substr(th_name, 1, 31)
     openxlsx::addWorksheet(wb, sheet_name)
-    first <- TRUE
+    rows <- list()
     for (comp_name in names(deg_by_threshold[[th_name]])) {
       res <- deg_by_threshold[[th_name]][[comp_name]]
-      res$Comparison <- comp_name
-      if (first) {
-        openxlsx::writeData(wb, sheet_name, res)
-        first <- FALSE
-      } else {
-        openxlsx::writeData(wb, sheet_name, res, startRow = nrow(openxlsx::readWorkbook(wb, sheet = sheet_name)) + 2, colNames = FALSE)
-      }
+      res <- res[res$significance %in% c("Up", "Down"), , drop = FALSE]
+      res$Comparison <- rep(comp_name, nrow(res))
+      rows[[length(rows) + 1L]] <- res
     }
+    # Binding once preserves headers when every comparison has zero DEGs and
+    # avoids deriving the next row from an empty worksheet.
+    openxlsx::writeData(wb, sheet_name, dplyr::bind_rows(rows))
   }
 
   openxlsx::saveWorkbook(wb, out_path, overwrite = TRUE)

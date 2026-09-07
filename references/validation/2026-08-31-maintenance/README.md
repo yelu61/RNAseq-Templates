@@ -3,6 +3,11 @@
 This is post-fix evidence, separate from the [v0.11.0 baseline audit](../2026-08-31/README.md).
 The current acceptance decision and limitations are in [FREEZE_AUDIT.md](../../FREEZE_AUDIT.md).
 
+Files whose names end in ` 2.log` or ` 2.png` were present locally before the
+September workflow integration and are retained as historical validation
+snapshots. Some differ from their unsuffixed counterparts; they have not been
+substituted for the canonical evidence linked below or used to claim new tests.
+
 Tests ran in an isolated source copy. A temporary `.git` root provided resource
 location only; it had no release revision. [SOURCE_SHA256SUMS.txt](SOURCE_SHA256SUMS.txt)
 identifies the tested backend, notebook, report and test sources. A SHA file

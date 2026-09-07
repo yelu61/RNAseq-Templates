@@ -131,11 +131,11 @@ mark_deg_by_threshold <- function(res_df, pvalue_thresh, log2fc_thresh, pvalue_c
   out <- res_df
   pvals <- out[[pvalue_column]]
   lfcs <- out[[lfc_column]]
-  out$significance <- ifelse(
+  out$significance <- as.character(ifelse(
     !is.na(pvals) & !is.na(lfcs) & pvals < pvalue_thresh & abs(lfcs) > log2fc_thresh,
     ifelse(lfcs > 0, "Up", "Down"),
     "Not_Sig"
-  )
+  ))
   out
 }
 
@@ -218,10 +218,20 @@ write_deg_threshold_outputs <- function(deg_by_threshold, outdir = "1-DEG", thre
   dir.create(outdir, showWarnings = FALSE, recursive = TRUE)
   for (th_name in names(deg_by_threshold)) {
     th_dir <- file.path(outdir, th_name)
+    marked_dir <- file.path(outdir, "marked", th_name)
     dir.create(th_dir, showWarnings = FALSE, recursive = TRUE)
+    dir.create(marked_dir, showWarnings = FALSE, recursive = TRUE)
     for (comp_name in names(deg_by_threshold[[th_name]])) {
+      marked <- deg_by_threshold[[th_name]][[comp_name]]
+      # Keep the full marked table available for audit and historical replotting;
+      # a file named DEG_results contains only the genes selected by this tier.
       utils::write.csv(
-        deg_by_threshold[[th_name]][[comp_name]],
+        marked,
+        file.path(marked_dir, paste0("DESeq2_marked_", comp_name, ".csv")),
+        row.names = FALSE
+      )
+      utils::write.csv(
+        marked[marked$significance %in% c("Up", "Down"), , drop = FALSE],
         file.path(th_dir, paste0("DEG_results_", comp_name, ".csv")),
         row.names = FALSE
       )
@@ -440,19 +450,24 @@ plot_deg_overlap_heatmap_pdf <- function(gene_sets, filename,
   mat <- jaccard_overlap_matrix(gene_sets)
   if (nrow(mat) == 0) return(invisible(NULL))
   save_pdf_device(filename, width = width, height = height, draw = function() {
+    target_device <- grDevices::dev.cur()
     ph <- pheatmap::pheatmap(
       mat,
       color = grDevices::colorRampPalette(rev(RColorBrewer::brewer.pal(9, "Blues")))(100),
+      breaks = seq(0, 1, length.out = 101),
       display_numbers = TRUE,
       number_format = "%.2f",
       main = title,
-      cluster_rows = TRUE,
-      cluster_cols = TRUE,
+      cluster_rows = nrow(mat) > 1,
+      cluster_cols = ncol(mat) > 1,
       fontsize = 8,
       fontsize_number = 7,
       border_color = NA,
       silent = TRUE
     )
+    # pheatmap closes its temporary PDF by selecting the next device, which can
+    # be the notebook display instead of this helper's destination.
+    grDevices::dev.set(target_device)
     grid::grid.newpage()
     grid::grid.draw(ph$gtable)
   })

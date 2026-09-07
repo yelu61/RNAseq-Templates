@@ -31,6 +31,7 @@ config_lines <- c(
   "RUN_COMPARECLUSTER <- FALSE",
   "RUN_TF_ANALYSIS <- FALSE",
   "RUN_TME <- FALSE",
+  "RUN_KEGG <- FALSE", # General offline smoke; frozen KEGG is exercised by the integration fixture
   "EXPORT_EXCEL <- FALSE",
   "GENERATE_HTML_REPORT <- FALSE",
   'RUN_ROLE <- "repro_check"',
@@ -73,7 +74,7 @@ stopifnot(
   manifest$status[[1]] == "completed",
   manifest$role[[1]] == "repro_check",
   manifest$manifest_schema_version[[1]] == 2L,
-  !manifest$inputs_complete[[1]], # online KEGG references are not snapshotted
+  manifest$inputs_complete[[1]], # all requested reference inputs are local
   grepl("^[0-9a-f]{32}$", manifest$input_md5[[1]]),
   grepl("^[0-9a-f]{32}$", manifest$analysis_signature[[1]]),
   grepl("^[0-9a-f]{32}$", manifest$backend_signature[[1]])

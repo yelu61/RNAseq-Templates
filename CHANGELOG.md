@@ -4,8 +4,43 @@ All notable changes to RNAseq-Templates are documented in this file.
 
 ## [Unreleased]
 
-The `v0.11.x` line is feature-frozen. Future entries are limited to maintenance
-fixes unless a new development line is opened explicitly.
+The released `v0.11.x` baseline remains feature-frozen. The following
+user-approved workflow development is recorded below; no
+version bump, tag or release has been made.
+
+### General workflow integration — 2026-09-07
+
+- Documented conditional historical-result impacts and minimal correction
+  scope, including earlier FPKM/sample-alignment and secondary-test fixes.
+  Updated skill guidance to preserve original runs, match actual backend
+  capabilities and track affected claims without blanket invalidation.
+
+- General notebook and CLI now call one 14-stage implementation, with saved
+  state, input/config/backend verification, stage/job status and notebook
+  previews. The notebook is a formal interactive entry; RunReview is optional.
+- Each declared padj/pvalue tier drives DEG plots, ORA, theme/compareCluster
+  views and overlap. Model fitting and ranked GSEA are shared. Requested ORA
+  failures remain failures; empty, inapplicable and disabled jobs are distinct.
+- **Export contract change:** tier `DEG_results_*.csv` and Excel sheets contain
+  filtered DEGs. Complete marked tables move to `1-DEG/marked/<tier>/`; complete
+  model statistics stay in `1-DEG/all_genes/`. Review readers retain old-run
+  compatibility. Consumers needing the testing universe must use full tables.
+- Added frozen GO/KEGG inputs, verified saved-result derivatives and a portable
+  module exporter. Delivery copies retain per-file source/checksum records;
+  recomputed stages replace parent artifacts together, including zero results.
+- Review/replot inherit source comparisons, pairing and methods. General GSVA
+  tables and figures share adjusted statistics. Notebook graphics helpers now
+  close only their owned devices, preventing empty plots or lost user devices.
+- New schema-v2 manifests declare `path_base=run`; paths resolve relative to the
+  native run and preserve external-reference locations. The skills bridge
+  supports this explicit base and checksum-verified legacy paths.
+- Updated both canonical installed skills and their executable registration
+  helpers: domain configuration and acceptance remain with bulk-rnaseq-analysis;
+  generic layout, lineage and registries remain with manage-research-project.
+  Scientific approval is not inferred from successful execution or import.
+- Added clean-kernel notebook/CLI, derivative/delivery and two-skill composition
+  integration tests. See [validation evidence](references/validation/2026-09-07-workflow/README.md)
+  for exact coverage and limitations. Other topic interfaces retain their scope.
 
 ## [0.11.1] - 2026-08-31
 

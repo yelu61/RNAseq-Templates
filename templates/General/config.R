@@ -2,15 +2,14 @@
 # RNAseq_General — Analysis Configuration
 # =============================================================================
 # This is the ONLY file you need to edit for a new project.
-# `run_analysis.R` sources this file, then runs the full standard pipeline
-# using the same analysis intent and helper library as the General notebook.
+# The General notebook and CLI load this file into the same workflow engine.
 #
 # Usage:
 #   Rscript run_analysis.R                  # uses ./config.R
 #   Rscript run_analysis.R other_config.R   # uses a different config
 #
-# Keep the notebook for interactive work (tweaking gene sets for GSVA, custom
-# visualizations); use this script + config to reproduce the standard run.
+# Use the notebook to execute and inspect each formal analysis stage; the CLI
+# executes those same stages in a batch. Both write a complete native run.
 # =============================================================================
 
 options(stringsAsFactors = FALSE)
@@ -64,6 +63,8 @@ COMPARISONS    <- list(
 DEG_PVALUE_COLUMN <- "padj"                 # "padj" (recommended) or "pvalue"
 DEG_LFC_COLUMN    <- "log2FoldChange_raw"   # DEG calls/volcano/heatmap/ORA
 GSEA_RANK_COLUMN  <- "stat"                 # preranked GSEA rank metric
+DESEQ_ALPHA      <- 0.1                    # fixed independent-filtering alpha; not derived from tiers
+ANALYSIS_SEED    <- 123L
 THRESHOLD_GRID <- data.frame(
   name     = c("strict", "standard", "loose"),
   p_cutoff = c(0.01, 0.05, 0.10),
@@ -98,8 +99,17 @@ custom_gene_sets <- list(
 KEY_GENES <- c("Tnf", "Il1b", "Il6", "Cxcl10", "Nos2", "Ptgs2", "Mrc1", "Arg1", "Cd163", "Il10")
 
 # ---- 1.9 Advanced analysis switches -------------------------------------------
+TF_P_CUTOFF           <- 0.05    # TF activity has its own fixed testing threshold
+TF_LFC_CUTOFF         <- 1.0     # independent of DEG threshold tiers
 RUN_TF_ANALYSIS        <- FALSE   # TF activity (requires dorothea + viper)
-RUN_COMPARECLUSTER     <- TRUE    # auto-skips when < 3 groups
+RUN_ORA               <- TRUE
+RUN_GSEA              <- TRUE
+RUN_GSVA              <- TRUE
+RUN_KEGG              <- TRUE    # FALSE explicitly disables KEGG in ORA and GSEA
+GO_REFERENCE          <- NULL    # frozen Entrez TERM2GENE table/list/GSON/RDS; NULL uses local OrgDb
+KEGG_REFERENCE        <- NULL    # same formats; NULL uses live KEGG (not duplicate-eligible)
+GROUP_COLORS          <- NULL    # optional named colors for all GROUP_LEVELS
+RUN_COMPARECLUSTER     <- TRUE    # all tiers; views reuse ORA tables; requires >= 2 comparisons
 COMPARECLUSTER_ONTOLOGY <- "BP"   # "BP", "MF", "CC", or "ALL"
 
 # ---- 1.9b Tumor microenvironment (TME) deconvolution --------------------------

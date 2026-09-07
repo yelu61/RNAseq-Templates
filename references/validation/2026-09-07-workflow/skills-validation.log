@@ -1,0 +1,8 @@
+Validated 4 skill package(s):
+- bulk-rnaseq-analysis
+- bulk-rnaseq-upstream
+- critical-paper-reading
+- manage-research-project
+
+Verified all 21 installed changed-file SHA256 values against the accepted staging output.
+Both installed skill paths resolve to their canonical source packages.

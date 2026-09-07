@@ -1,3 +1,4 @@
+# -*- coding: utf-8 -*-
 # ---
 # jupyter:
 #   jupytext:
@@ -17,7 +18,7 @@
 # # RNAseq General — existing-run review
 #
 # This notebook is the read-only companion to the complete analysis notebook.
-# It reviews one completed CLI run, replots selected genes, and optionally
+# It reviews one completed notebook or CLI run, replots selected genes, and optionally
 # recalculates user-supplied gene-set scores. It never fits the core statistical
 # model and never writes into the source run directory.
 
@@ -31,8 +32,9 @@ RUN_DIR <- Sys.getenv("RNASEQ_RUN_DIR",
 REVIEW_OUTDIR <- Sys.getenv("RNASEQ_REVIEW_OUTDIR",
                             unset = file.path(PROJECT_ROOT, "analysis", "notebook_output", "run_review", "<run_id>"))
 
-PRIMARY_THRESHOLD <- "standard"
-COMPARISON <- NULL                 # NULL = first comparison found in the run
+PRIMARY_THRESHOLD <- NULL          # NULL = DEFAULT_THRESHOLD from the source run
+COMPARISON <- NULL                 # NULL = first source-configured comparison
+DESCRIPTIVE_ONLY <- FALSE          # TRUE permits legacy review without new statistical tests
 KEY_GENES <- c("Tnf", "Il1b", "Cxcl10", "Mrc1", "Arg1")
 
 RUN_CUSTOM_GSVA <- FALSE
@@ -61,6 +63,7 @@ lib_dir <- Sys.getenv("RNASEQ_LIB_DIR", unset = file.path(PROJECT_ROOT, "RNAseq_
 if (!dir.exists(lib_dir)) stop("Set RNASEQ_LIB_DIR to the RNAseq-Templates/RNAseq_lib directory.")
 source(file.path(lib_dir, "plot_utils.R"))
 source(file.path(lib_dir, "pathway_utils.R"))
+source(file.path(lib_dir, "general_review_utils.R"))
 
 suppressPackageStartupMessages({
   library(ggplot2)
@@ -81,12 +84,14 @@ rownames(vsd_mat) <- vsd_df[[gene_col]]
 
 coldata <- read.csv(file.path(run_dir, "1-DEG", "colData.csv"),
                     check.names = FALSE, stringsAsFactors = FALSE)
-if (nrow(coldata) != ncol(vsd_mat)) stop("colData rows do not match VST samples.")
-if (!"sample" %in% colnames(coldata)) coldata$sample <- colnames(vsd_mat)
-if (!"condition" %in% colnames(coldata)) stop("colData.csv has no condition column.")
-coldata <- coldata[match(colnames(vsd_mat), coldata$sample), , drop = FALSE]
-group_levels <- unique(as.character(coldata$condition))
-group_colors <- make_group_colors(group_levels)
+review_design <- load_general_review_design(run_dir, coldata, colnames(vsd_mat), DESCRIPTIVE_ONLY)
+coldata <- review_design$coldata
+review_group <- setNames(as.character(coldata$condition), coldata$sample)
+group_levels <- review_design$group_levels
+group_colors <- review_design$group_colors
+if (is.null(group_colors)) group_colors <- make_group_colors(group_levels)
+if (is.null(PRIMARY_THRESHOLD)) PRIMARY_THRESHOLD <- review_design$default_threshold
+if (is.null(PRIMARY_THRESHOLD)) stop("Set PRIMARY_THRESHOLD explicitly for a legacy run without a saved default.")
 
 manifest_file <- file.path(run_dir, "run_manifest.csv")
 run_manifest <- if (file.exists(manifest_file)) read.csv(manifest_file, stringsAsFactors = FALSE) else NULL
@@ -101,12 +106,30 @@ deg_files <- list.files(file.path(run_dir, "1-DEG", PRIMARY_THRESHOLD),
                         pattern = "^DEG_results_.*[.]csv$", full.names = TRUE)
 if (!length(deg_files)) stop("No DEG result files found for threshold: ", PRIMARY_THRESHOLD)
 comparison_names <- sub("[.]csv$", "", sub("^DEG_results_", "", basename(deg_files)))
-if (is.null(COMPARISON)) COMPARISON <- comparison_names[[1]]
+if (is.null(COMPARISON)) COMPARISON <- if (length(review_design$comparison_names)) {
+  review_design$comparison_names[[1]]
+} else comparison_names[[1]]
+if (!isTRUE(DESCRIPTIVE_ONLY) && !COMPARISON %in% review_design$comparison_names) {
+  stop("COMPARISON is absent from the source configuration.")
+}
 deg_file <- deg_files[match(COMPARISON, comparison_names)]
 if (is.na(deg_file)) stop("Unknown COMPARISON. Available: ", paste(comparison_names, collapse = ", "))
+marked_file <- file.path(run_dir, "1-DEG", "marked", PRIMARY_THRESHOLD,
+                         paste0("DESeq2_marked_", COMPARISON, ".csv"))
+if (file.exists(marked_file)) deg_file <- marked_file
+# New runs expose full marked tables explicitly; historical tier tables remain readable.
 deg <- read.csv(deg_file, stringsAsFactors = FALSE, check.names = FALSE)
 deg_counts <- table(factor(deg$significance, levels = c("Up", "Down", "Not_Sig")))
-top_deg <- deg[order(deg$padj, -abs(deg$log2FoldChange_raw)), , drop = FALSE]
+p_column <- review_design$pvalue_column
+if (is.null(p_column)) p_column <- "padj"  # Saved-table ordering only; never used to infer a new test.
+th <- review_design$threshold_grid
+if (!is.null(th) && "p_column" %in% names(th)) {
+  override <- th$p_column[th$name == PRIMARY_THRESHOLD]
+  if (length(override) == 1L && !is.na(override) && nzchar(override)) p_column <- override
+}
+lfc_column <- review_design$lfc_column
+if (is.null(lfc_column)) lfc_column <- if ("log2FoldChange_raw" %in% names(deg)) "log2FoldChange_raw" else "log2FoldChange"
+top_deg <- deg[order(deg[[p_column]], -abs(deg[[lfc_column]])), , drop = FALSE]
 head(top_deg, 20)
 deg_counts
 
@@ -116,15 +139,17 @@ deg_counts
 # %%
 genes_present <- intersect(KEY_GENES, rownames(vsd_mat))
 if (length(genes_present)) {
-  plot_gene_expression_pdf(
-    vsd_mat, genes = genes_present,
-    group = setNames(as.character(coldata$condition), coldata$sample),
-    group_levels = group_levels, group_colors = group_colors,
+  gene_long <- melt_gene_expression(vsd_mat, genes_present, review_group)
+  gene_long$condition <- factor(gene_long$condition, levels = group_levels)
+  if (!is.null(review_design$pair_id)) gene_long$pair_id <- review_design$pair_id[gene_long$sample]
+  plot_group_boxplot_pdf(
+    gene_long, value_col = "value", group_col = "condition", facet_col = "Gene",
     filename = file.path(review_outdir, "figures", "Selected_genes.pdf"),
-    plot = "violin", facet = TRUE,
-    comparisons = if (length(group_levels) > 1) combn(group_levels, 2, simplify = FALSE) else list(),
-    method = "t.test", p_adjust_method = "BH",
-    title = paste("Selected genes —", COMPARISON), ylab = "VST expression"
+    group_colors = group_colors, comparisons = review_design$comparison_pairs,
+    method = review_design$method, p_adjust_method = review_design$p_adjust_method,
+    pair_col = if (is.null(review_design$pair_id)) NULL else "pair_id",
+    stat_table = if (isTRUE(DESCRIPTIVE_ONLY)) data.frame() else NULL,
+    title = "Selected genes — source-configured comparisons", ylab = "VST expression"
   )
 }
 data.frame(requested = KEY_GENES, present = KEY_GENES %in% rownames(vsd_mat))
@@ -156,17 +181,16 @@ tme_files
 # %%
 if (isTRUE(RUN_CUSTOM_GSVA)) {
   custom_scores <- score_gene_sets(vsd_mat, CUSTOM_GENE_SETS, method = "gsva", min_size = 3)
-  custom_stats <- pathway_group_comparison(
-    custom_scores,
-    group = setNames(as.character(coldata$condition), coldata$sample),
-    group_levels = group_levels,
-    comparisons = if (length(group_levels) > 1) combn(group_levels, 2, simplify = FALSE) else list(),
-    method = "t.test", p_adjust_method = "BH"
+  custom_stats <- if (isTRUE(DESCRIPTIVE_ONLY)) NULL else pathway_group_comparison(
+    custom_scores, group = review_group, group_levels = group_levels,
+    comparisons = review_design$comparison_pairs,
+    method = review_design$method, p_adjust_method = review_design$p_adjust_method,
+    pair_id = review_design$pair_id
   )
   write.csv(data.frame(gene_set = rownames(custom_scores), custom_scores, check.names = FALSE),
             file.path(review_outdir, "tables", "custom_GSVA_scores.csv"), row.names = FALSE)
-  write.csv(custom_stats, file.path(review_outdir, "tables", "custom_GSVA_group_comparison.csv"),
-            row.names = FALSE)
+  if (!is.null(custom_stats)) write.csv(custom_stats,
+    file.path(review_outdir, "tables", "custom_GSVA_group_comparison.csv"), row.names = FALSE)
   plot_expression_heatmap_pdf(
     custom_scores, file.path(review_outdir, "figures", "custom_GSVA_heatmap.pdf"),
     title = "Review-only custom GSVA", group = as.character(coldata$condition),
@@ -184,6 +208,13 @@ if (isTRUE(RUN_CUSTOM_GSVA)) {
 provenance <- data.frame(
   source_run_id = basename(run_dir),
   source_manifest_md5 = if (file.exists(manifest_file)) unname(tools::md5sum(manifest_file)) else NA_character_,
+  source_design = review_design$source,
+  source_design_md5 = if (!is.na(review_design$source_file)) unname(tools::md5sum(review_design$source_file)) else NA_character_,
+  descriptive_only = isTRUE(DESCRIPTIVE_ONLY),
+  pairwise_test = if (isTRUE(DESCRIPTIVE_ONLY)) NA_character_ else review_design$method,
+  p_adjust_method = if (isTRUE(DESCRIPTIVE_ONLY)) NA_character_ else review_design$p_adjust_method,
+  paired = !is.null(review_design$pair_id),
+  statistical_comparisons = paste(vapply(review_design$comparison_pairs, paste, character(1), collapse = " -> "), collapse = "; "),
   comparison = COMPARISON,
   threshold = PRIMARY_THRESHOLD,
   custom_gsva_ran = isTRUE(RUN_CUSTOM_GSVA),

@@ -1,0 +1,182 @@
+[
+  {
+    "path": "CHANGELOG.md",
+    "status": " M",
+    "sha256": "54de7d5e3b32316bbfe9d51db2f0f5f1e940c5e642f0198e3cb1233700608da6"
+  },
+  {
+    "path": "README.md",
+    "status": " M",
+    "sha256": "3d669146ca86c9d80b734e337f1dad921680ae6e5b573966cc259cd593770ed2"
+  },
+  {
+    "path": "skills/bulk-rnaseq-analysis/SKILL.md",
+    "status": " M",
+    "sha256": "ccfb442f546451428624ade6fc0b4266057af5d77e972107a04954a2abe66d4f"
+  },
+  {
+    "path": "skills/bulk-rnaseq-analysis/references/output-contract.md",
+    "status": " M",
+    "sha256": "07e50a204f11adb2b68a5a78787fed22ca8178dbac988f7e5da3f90331eb4438"
+  },
+  {
+    "path": "skills/bulk-rnaseq-analysis/references/rnaseq-templates.md",
+    "status": " M",
+    "sha256": "e77d702106cb79084bcbb5255dbc8c83e37688ebaab2fd2d1bce804b190d5ee3"
+  },
+  {
+    "path": "skills/bulk-rnaseq-analysis/references/tcga-toolkit.md",
+    "status": " M",
+    "sha256": "c5300d3aae5a89da38b2613b8caab2dc58aa9c15c8d2d740912c907588512f18"
+  },
+  {
+    "path": "skills/bulk-rnaseq-analysis/test-prompts.json",
+    "status": " M",
+    "sha256": "48253be1e7e265b6517b0ecbced9433994148eb623d82f843f902dbae10a16e8"
+  },
+  {
+    "path": "skills/manage-research-project/SKILL.md",
+    "status": " M",
+    "sha256": "881c38e788b7bd9cacaa840132aeb7514f2344b2d54aef8c1945908454901aa4"
+  },
+  {
+    "path": "skills/manage-research-project/assets/templates/.gitignore",
+    "status": " M",
+    "sha256": "35a496b6f5cb8a290441df3043373c9cd35cc70c1574e705c96536da1d635fb4"
+  },
+  {
+    "path": "skills/manage-research-project/assets/templates/AGENTS.md",
+    "status": " M",
+    "sha256": "0021c1e9dc56c32777878831c5a4a527c5fffa0b94260593fd644618ba0a0686"
+  },
+  {
+    "path": "skills/manage-research-project/assets/templates/CLAUDE.md",
+    "status": " M",
+    "sha256": "ad43435b171f2d3a2f236f4e738ef39edd20c25f3faa995a4736cb5ce149cbe6"
+  },
+  {
+    "path": "skills/manage-research-project/assets/templates/PIPELINE.md",
+    "status": " D",
+    "sha256": null
+  },
+  {
+    "path": "skills/manage-research-project/assets/templates/README.md",
+    "status": " M",
+    "sha256": "77d96cc1a75fa38089d794ef0f4e74b0438141eb5a6089d15423fcfe78079e8d"
+  },
+  {
+    "path": "skills/manage-research-project/assets/templates/docs/REPRODUCIBILITY.md",
+    "status": " M",
+    "sha256": "a20fcab8df2dc63129d4eaa037f4b5af3666cc72d09ff8aa23c11dfa7b8037fb"
+  },
+  {
+    "path": "skills/manage-research-project/assets/templates/prompts/figure_story.md",
+    "status": " D",
+    "sha256": null
+  },
+  {
+    "path": "skills/manage-research-project/assets/templates/prompts/notebook_audit.md",
+    "status": " D",
+    "sha256": null
+  },
+  {
+    "path": "skills/manage-research-project/assets/templates/prompts/result_interpretation.md",
+    "status": " D",
+    "sha256": null
+  },
+  {
+    "path": "skills/manage-research-project/references/document-contract.md",
+    "status": " M",
+    "sha256": "5eefae3c2be1b94036c8ff1c4c1ad50bbc29a28baff4bdf079e277ada1c53ed2"
+  },
+  {
+    "path": "skills/manage-research-project/references/provenance-contract.md",
+    "status": " M",
+    "sha256": "cd619ab94323c7e3ae6ccb8216a7cf4739146b3d1c0a19d4fbfc0cd2657e8bba"
+  },
+  {
+    "path": "skills/manage-research-project/references/retrofit-and-archive.md",
+    "status": " M",
+    "sha256": "86cc7a8c4842ff3d9c5459779d2c6c5824dc5bb360f604d69547457e277f8ca4"
+  },
+  {
+    "path": "skills/manage-research-project/scripts/audit_project.py",
+    "status": " M",
+    "sha256": "90fa186afb8580601a0c946bbe4905afb0c9523284dad299d964b764e42fa33f"
+  },
+  {
+    "path": "skills/manage-research-project/scripts/scaffold_project.py",
+    "status": " M",
+    "sha256": "524814565707205c5fc6eac1ec98b7858a58210e7a6a4e9ed0007b193fb43e59"
+  },
+  {
+    "path": "skills/manage-research-project/test-prompts.json",
+    "status": " M",
+    "sha256": "7385edacd39f255825c6501dbfb7a682fbc51a9131e02c77006cc9085ac60bcb"
+  },
+  {
+    "path": "tests/test_manage_research_contracts.py",
+    "status": " M",
+    "sha256": "1fc6171c712657833f4c1bd1ff970bd69eaf3707b960fc05efccbb2b948559cf"
+  },
+  {
+    "path": "tests/test_manage_research_project.py",
+    "status": " M",
+    "sha256": "e79b01a1540ec13e3e9b266572282de9d43058dc37261d3c7907a6d159a3a0b7"
+  },
+  {
+    "path": "skills/bulk-rnaseq-analysis/assets/schemas/backend-lock-v1.schema.json",
+    "status": "??",
+    "sha256": "db587bb44f4c6ad6bd013a0bb1329e11ed361e6be3be06025742a5971764b05d"
+  },
+  {
+    "path": "skills/bulk-rnaseq-analysis/scripts/backend_lock.py",
+    "status": "??",
+    "sha256": "daee4fd43707a1774fea118fdbc40988ca16463ba5337a7dacfec2b0b9d4256c"
+  },
+  {
+    "path": "skills/bulk-rnaseq-analysis/scripts/build_run_registration.py",
+    "status": "??",
+    "sha256": "e27fd3d0ae5c11bc42f34a2cf7b876301dde012aeca94fd24c8b10cca2a09689"
+  },
+  {
+    "path": "skills/manage-research-project/assets/schemas/project-layout-v2.schema.json",
+    "status": "??",
+    "sha256": "8eb96161157baed9e709bd7c5ef183464e86d590cd1a9ff08bc4696277f76f3e"
+  },
+  {
+    "path": "skills/manage-research-project/assets/templates/docs/PIPELINE.md",
+    "status": "??",
+    "sha256": "aca5405ad3185319f741b5372f5aaa6f6367a553c077debeaf600aad6452f92f"
+  },
+  {
+    "path": "skills/manage-research-project/assets/templates/provenance/PROJECT_LAYOUT.json",
+    "status": "??",
+    "sha256": "8bf18915fb3d2cc01216a36abfee3faeb702673f9712200e75053513d9c43966"
+  },
+  {
+    "path": "skills/manage-research-project/assets/templates/results/README.md",
+    "status": "??",
+    "sha256": "b771a9871d655524ced847f0576f677a2a5dd04e4163a4ba7410a5096ae588cf"
+  },
+  {
+    "path": "skills/manage-research-project/references/layout-contract.md",
+    "status": "??",
+    "sha256": "5e24b7f262ec861f739e327496cce8edc041acc061d4c4ca10b0ebfa588c3482"
+  },
+  {
+    "path": "skills/manage-research-project/scripts/register_run.py",
+    "status": "??",
+    "sha256": "513f4719653a3e1a7c56252e1fbf79c4444b9edd4c174e68cd7d3daffa720758"
+  },
+  {
+    "path": "tests/test_backend_lock.py",
+    "status": "??",
+    "sha256": "28277ffae4097e48114afcba2cffb645d14491758f469ec1fd996fd6c909e7e4"
+  },
+  {
+    "path": "tests/test_run_registration.py",
+    "status": "??",
+    "sha256": "315a9a12fa133377f65473bbb5cb61ccb773b7e38886ad84cc9958fdd754f78d"
+  }
+]

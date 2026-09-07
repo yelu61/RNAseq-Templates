@@ -83,6 +83,7 @@
   data.frame(
     role = names(paths),
     path = vapply(paths, .run_relative_path, character(1), run_dir = run_dir),
+    path_base = "run",
     md5 = unname(checksums), status = unname(status), stringsAsFactors = FALSE,
     row.names = NULL
   )
@@ -136,15 +137,21 @@ assert_fresh_run_dir <- function(run_dir = ".", output_dirs = character(0)) {
 
 .run_relative_path <- function(path, run_dir) {
   if (is.null(path) || length(path) != 1 || is.na(path) || !nzchar(path)) return(NA_character_)
-  absolute <- normalizePath(path, mustWork = FALSE)
-  run_root <- normalizePath(run_dir, mustWork = FALSE)
-  project_root <- if (basename(dirname(run_root)) == "runs") {
-    dirname(dirname(dirname(run_root)))
-  } else {
-    run_root
+  absolute_path <- function(x) {
+    x <- path.expand(x)
+    if (!grepl("^(/|[A-Za-z]:[/\\\\])", x)) x <- file.path(getwd(), x)
+    normalizePath(x, winslash = "/", mustWork = FALSE)
   }
-  prefix <- paste0(project_root, .Platform$file.sep)
-  if (startsWith(absolute, prefix)) substring(absolute, nchar(prefix) + 1L) else basename(absolute)
+  absolute <- absolute_path(path)
+  run_root <- absolute_path(run_dir)
+  a <- strsplit(absolute, "/", fixed = TRUE)[[1]]
+  b <- strsplit(run_root, "/", fixed = TRUE)[[1]]
+  if (!identical(a[1], b[1])) return(absolute) # different Windows volumes
+  common <- 0L
+  while (common < min(length(a), length(b)) && a[common + 1L] == b[common + 1L]) common <- common + 1L
+  suffix <- if (common < length(a)) a[seq.int(common + 1L, length(a))] else character()
+  pieces <- c(rep("..", length(b) - common), suffix)
+  if (length(pieces)) paste(pieces, collapse = "/") else "."
 }
 
 initialize_run_lifecycle <- function(envir = parent.frame()) {
@@ -254,6 +261,7 @@ write_run_manifest <- function(run_dir = ".",
   run_bytes <- sum(file.info(files)$size, na.rm = TRUE)
   manifest <- data.frame(
     manifest_schema_version = 2L,
+    path_base = "run",
     run_id = basename(run_dir),
     status = status,
     role = role,

@@ -160,3 +160,218 @@ test_that("GSEA tests the input-overlap family and BH adjusts that same family",
                                            max_size = 20, seed = 41))
   expect_identical(as.data.frame(result), as.data.frame(repeated))
 })
+
+test_that("ORA distinguishes disabled, inapplicable, empty and real failures", {
+  skip_if_not_installed("clusterProfiler")
+  env <- new.env(parent = environment(run_ora_job))
+  job <- run_ora_job
+  environment(job) <- env
+  env$map_symbols_to_entrez <- function(symbols, org_db) {
+    data.frame(SYMBOL = symbols, ENTREZID = as.character(seq_along(symbols)))
+  }
+  testthat::local_mocked_bindings(enrichKEGG = function(...) NULL, .package = "clusterProfiler")
+  disabled <- job(letters[1:8], NULL, NULL, "KEGG", enabled = FALSE)
+  small <- job(letters[1:2], NULL, NULL, "KEGG")
+  empty <- job(letters[1:8], NULL, NULL, "KEGG")
+  expect_equal(disabled$status, "disabled")
+  expect_equal(small$status, "not_applicable")
+  expect_equal(small$mapped_genes, 2)
+  expect_equal(empty$status, "empty")
+  expect_equal(empty$terms, 0)
+  testthat::local_mocked_bindings(enrichKEGG = function(...) stop("KEGG service unavailable"), .package = "clusterProfiler")
+  failed <- job(letters[1:8], NULL, NULL, "KEGG")
+  expect_equal(failed$status, "failed")
+  expect_match(failed$reason, "KEGG service unavailable")
+  expect_true(is.na(failed$terms))
+  expect_s3_class(failed$error, "error")
+  env$run_ora_job <- job
+  wrapper <- run_kegg_ora
+  environment(wrapper) <- env
+  expect_error(wrapper(letters[1:8], NULL, NULL, "hsa"), "KEGG service unavailable")
+})
+
+test_that("ORA records all mixed-threshold jobs, empty tables and failures", {
+  env <- new.env(parent = environment(run_threshold_ora))
+  run <- run_threshold_ora
+  environment(run) <- env
+  env$run_go_ora <- function(symbols, ...) {
+    if (length(symbols) < 2L) return(ora_job_result(status = "empty", reason = "No enriched terms."))
+    ora_job_result(data.frame(ID = "GO:test", Description = "test", p.adjust = 0.01, Count = 2), "completed")
+  }
+  env$run_kegg_ora <- function(...) ora_job_result(status = "failed", reason = "Reference unavailable")
+  env$plot_enrich_suite_pdf <- function(...) invisible(NULL)
+  env$plot_enrich_bidirectional_barplot_pdf <- function(...) invisible(NULL)
+  res <- data.frame(gene_name = c("A", "B"), pvalue = c(0.001, 0.02),
+    padj = c(0.01, 0.3), log2FoldChange = c(2, -2))
+  grid <- data.frame(name = c("adjusted", "nominal"), p_cutoff = 0.05,
+    log2fc = 1, p_column = c("padj", "pvalue"))
+  root <- tempfile("ora-status-")
+  on.exit(unlink(root, recursive = TRUE))
+  out <- run(list(case = res), grid, NULL, NULL, "hsa", outdir = root, plotdir = file.path(root, "plots"))
+  jobs <- read.csv(file.path(root, "ORA_job_status.csv"), na.strings = c("NA", ""))
+  expect_equal(nrow(jobs), 12)
+  expect_setequal(jobs$direction, c("all", "up", "down"))
+  expect_true(all(jobs$status[jobs$database == "KEGG"] == "failed"))
+  expect_true(all(is.na(out$summary$KEGG_terms)))
+  expect_equal(out$summary$SignificantGenes, c(1, 2))
+  expect_equal(out$summary$GO_terms, c(0, 1))
+  expect_equal(out$results$nominal$case$go$ID, "GO:test")
+  expect_equal(nrow(read.csv(file.path(root, "adjusted", "GO_ORA_case.csv"))), 0)
+  expect_false(file.exists(file.path(root, "adjusted", "KEGG_ORA_case.csv")))
+})
+
+test_that("ORA plot failures remain failed jobs with the analysis term count", {
+  env <- new.env(parent = environment(run_threshold_ora))
+  run <- run_threshold_ora
+  environment(run) <- env
+  env$run_go_ora <- env$run_kegg_ora <- function(...) {
+    ora_job_result(data.frame(ID = "term", Description = "test", p.adjust = 0.01, Count = 2), "completed")
+  }
+  env$plot_enrich_suite_pdf <- function(...) stop("Plot device failed")
+  env$plot_enrich_bidirectional_barplot_pdf <- function(...) invisible(NULL)
+  res <- data.frame(gene_name = "A", padj = 0.01, log2FoldChange = 2)
+  grid <- data.frame(name = "adjusted", p_cutoff = 0.05, log2fc = 1)
+  root <- tempfile("ora-plot-error-")
+  on.exit(unlink(root, recursive = TRUE))
+  out <- run(list(case = res), grid, NULL, NULL, "hsa", outdir = root, plotdir = file.path(root, "plots"))
+  expect_true(all(out$status$status == "failed"))
+  expect_true(all(grepl("Plot device failed", out$status$reason)))
+  expect_true(all(out$status$terms == 1))
+  expect_true(all(is.na(out$summary[grepl("_terms$", names(out$summary))])))
+})
+
+test_that("frozen references accept tables, paths and RDS without losing Entrez IDs", {
+  skip_if_not_installed("gson")
+  root <- tempfile("frozen-ref-")
+  dir.create(root)
+  on.exit(unlink(root, recursive = TRUE))
+  mapping <- data.frame(term = c("t1", "t1", "t2"), gene = c("1", "2", "3"))
+  labels <- data.frame(term = c("t1", "t2"), name = c("first", "second"), ONTOLOGY = c("BP", "MF"))
+  utils::write.csv(mapping, file.path(root, "terms.csv"), row.names = FALSE)
+  utils::write.table(labels, file.path(root, "names.tsv"), sep = "\t", row.names = FALSE, quote = FALSE)
+  ref <- list(TERM2GENE = file.path(root, "terms.csv"), TERM2NAME = file.path(root, "names.tsv"))
+  saveRDS(ref, file.path(root, "reference.rds"))
+  out <- resolve_enrichment_reference(file.path(root, "reference.rds"))
+  expect_s4_class(out$reference, "GSON")
+  expect_identical(out$reference@gsid2gene$gene, c("1", "2", "3"))
+  expect_equal(out$ontology, c(t1 = "BP", t2 = "MF"))
+  saveRDS(out, file.path(root, "resolved-reference.rds"))
+  expect_identical(resolve_enrichment_reference(out), out)
+  expect_identical(resolve_enrichment_reference(file.path(root, "resolved-reference.rds")), out)
+  expect_equal(resolve_enrichment_reference(mapping)$reference@gsid2gene, out$reference@gsid2gene)
+  expect_error(resolve_enrichment_reference(list(TERM2GENE = data.frame(term = "t1", gene = NA))), "missing")
+})
+
+test_that("frozen KEGG ORA and GSEA bypass live KEGG acquisition", {
+  skip_if_not_installed("clusterProfiler")
+  skip_if_not_installed("gson")
+  testthat::local_mocked_bindings(
+    enrichKEGG = function(...) stop("Unexpected live ORA"),
+    gson_KEGG = function(...) stop("Unexpected live reference"), .package = "clusterProfiler")
+  mapping <- data.frame(term = rep(c("path_a", "path_b"), each = 15),
+    gene = as.character(c(1:15, 31:45)))
+  env <- new.env(parent = environment(run_ora_job))
+  job <- run_ora_job
+  environment(job) <- env
+  env$map_symbols_to_entrez <- function(symbols, org_db) data.frame(SYMBOL = symbols, ENTREZID = symbols)
+  result <- suppressWarnings(suppressMessages(job(as.character(1:12), NULL, as.character(1:100), "KEGG",
+    reference = mapping, p_cutoff = 1, q_cutoff = 1)))
+  expect_equal(result$status, "completed")
+  expect_true("path_a" %in% as.data.frame(result$result)$ID)
+  set.seed(42)
+  ranked <- sort(setNames(rnorm(100), as.character(1:100)), decreasing = TRUE)
+  gsea <- suppressWarnings(run_kegg_gsea(ranked, organism = "hsa", reference = mapping,
+    min_size = 5, max_size = 20))
+  expect_s4_class(gsea, "gseaResult")
+  expect_setequal(as.data.frame(gsea)$ID, c("path_a", "path_b"))
+})
+
+test_that("frozen GO preserves separate ontology adjustment and explicit reference failures", {
+  skip_if_not_installed("clusterProfiler")
+  skip_if_not_installed("gson")
+  testthat::local_mocked_bindings(
+    enrichGO = function(...) stop("Unexpected live GO"),
+    setReadable = function(x, ...) x, .package = "clusterProfiler")
+  sets <- list(bp_a = as.character(1:20), bp_b = as.character(11:30), bp_c = as.character(31:50),
+    mf_a = as.character(1:15), mf_b = as.character(6:20), mf_c = as.character(16:30))
+  mapping <- do.call(rbind, lapply(names(sets), function(id) data.frame(term = id, gene = sets[[id]])))
+  labels <- data.frame(term = names(sets), name = names(sets), ONTOLOGY = c(rep("BP", 3), rep("MF", 3)))
+  env <- new.env(parent = environment(run_ora_job))
+  job <- run_ora_job
+  environment(job) <- env
+  env$map_symbols_to_entrez <- function(symbols, org_db) data.frame(SYMBOL = symbols, ENTREZID = symbols)
+  ref <- list(TERM2GENE = mapping, TERM2NAME = labels)
+  result <- suppressWarnings(suppressMessages(job(as.character(1:18), NULL, as.character(1:100), "GO",
+    reference = ref, p_cutoff = 1, q_cutoff = 1)))
+  expect_equal(result$status, "completed")
+  df <- as.data.frame(result$result)
+  expect_setequal(df$ONTOLOGY, c("BP", "MF"))
+  for (branch in c("BP", "MF")) {
+    rows <- df[df$ONTOLOGY == branch, ]
+    expect_equal(rows$p.adjust, p.adjust(rows$pvalue, "BH"))
+  }
+  broken <- job(as.character(1:18), NULL, as.character(1:100), "GO", reference = list())
+  expect_equal(broken$status, "failed")
+  expect_match(broken$reason, "Frozen reference requires")
+  set.seed(27)
+  ranked <- sort(setNames(rnorm(100), as.character(1:100)), decreasing = TRUE)
+  gsea <- suppressWarnings(run_go_gsea(ranked, org_db = NULL, ont = "MF", reference = ref))
+  expect_s4_class(gsea, "gseaResult")
+  expect_setequal(as.data.frame(gsea)$ID, names(sets)[4:6])
+  expect_true(all(as.data.frame(gsea)$ONTOLOGY == "MF"))
+})
+
+test_that("ORA can disable KEGG independently while completing all GO jobs", {
+  skip_if_not_installed("clusterProfiler")
+  testthat::local_mocked_bindings(
+    enrichKEGG = function(...) stop("Unexpected live KEGG"), .package = "clusterProfiler")
+  env <- new.env(parent = environment(run_threshold_ora))
+  run <- run_threshold_ora
+  environment(run) <- env
+  env$run_go_ora <- function(symbols, ...) {
+    ora_job_result(data.frame(ID = "GO:test", Description = "test", p.adjust = 0.01, Count = 2), "completed")
+  }
+  env$plot_enrich_suite_pdf <- function(...) invisible(NULL)
+  env$plot_enrich_bidirectional_barplot_pdf <- function(...) invisible(NULL)
+  res <- data.frame(gene_name = letters[1:12], padj = 0.01, log2FoldChange = rep(c(2, -2), each = 6))
+  grid <- data.frame(name = "adjusted", p_cutoff = 0.05, log2fc = 1)
+  root <- tempfile("ora-go-only-")
+  on.exit(unlink(root, recursive = TRUE))
+  # org_db = NULL would fail symbol mapping if the disabled KEGG job reached it.
+  out <- run(list(case = res), grid, NULL, NULL, "hsa", outdir = root,
+    plotdir = file.path(root, "plots"), run_kegg = FALSE)
+  expect_equal(nrow(out$status), 6)
+  expect_true(all(out$status$status[out$status$database == "GO"] == "completed"))
+  expect_true(all(out$status$status[out$status$database == "KEGG"] == "disabled"))
+  expect_true(all(is.na(out$status$mapped_genes[out$status$database == "KEGG"])))
+  expect_equal(out$summary$GO_terms, 1)
+  expect_true(is.na(out$summary$KEGG_terms))
+  expect_false(file.exists(file.path(root, "adjusted", "KEGG_ORA_case.csv")))
+})
+
+test_that("ORA summary excludes inapplicable jobs and final bidirectional plot failures", {
+  env <- new.env(parent = environment(run_threshold_ora))
+  run <- run_threshold_ora
+  environment(run) <- env
+  env$run_go_ora <- function(...) {
+    ora_job_result(data.frame(ID = "term", Description = "test", p.adjust = 0.01, Count = 2), "completed")
+  }
+  env$run_kegg_ora <- function(...) ora_job_result(status = "not_applicable", reason = "Insufficient mapped genes")
+  env$plot_enrich_suite_pdf <- function(...) invisible(NULL)
+  env$plot_enrich_bidirectional_barplot_pdf <- function(...) stop("Bidirectional device failed")
+  res <- data.frame(gene_name = c("A", "B"), padj = 0.01, log2FoldChange = c(2, -2))
+  grid <- data.frame(name = "adjusted", p_cutoff = 0.05, log2fc = 1)
+  root <- tempfile("ora-summary-status-")
+  on.exit(unlink(root, recursive = TRUE))
+  out <- run(list(case = res), grid, NULL, NULL, "hsa", outdir = root, plotdir = file.path(root, "plots"))
+  expect_equal(out$summary$GO_terms, 1)
+  expect_true(is.na(out$summary$GO_up_terms))
+  expect_true(is.na(out$summary$GO_down_terms))
+  expect_true(all(is.na(out$summary[c("KEGG_terms", "KEGG_up_terms", "KEGG_down_terms")])))
+  directions <- out$status[out$status$database == "GO" & out$status$direction != "all", ]
+  expect_true(all(directions$status == "failed"))
+  expect_true(all(directions$terms == 1))
+  expect_true(all(out$status$terms[out$status$database == "KEGG"] == 0))
+  saved <- read.csv(file.path(root, "ORA_threshold_summary.csv"))
+  expect_true(is.na(saved$GO_up_terms))
+})

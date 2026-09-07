@@ -1,0 +1,4 @@
+PASS: CLI/notebook scientific relative output paths identical: 235 each.
+PASS: results: 239 manifest artifacts; 242 total files including navigation/manifest/README.
+PASS: relocated-delivery: 83 manifest artifacts; 85 total files including navigation/manifest/README.
+PASS: executed notebook contains 30 PNG previews.

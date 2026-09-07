@@ -225,7 +225,8 @@ background_universe <- unique(background_entrez$ENTREZID)
 
 ora_threshold <- run_threshold_ora(res_list, THRESHOLD_GRID, org_db, background_universe, org_code,
                                    pvalue_column = DEG_PVALUE_COLUMN, lfc_column = DEG_LFC_COLUMN,
-                                   outdir = "./2-GSEA", plotdir = "./3-Visualization")
+                                   outdir = "./2-GSEA", plotdir = "./3-Visualization", run_kegg = FALSE)
+stopifnot(!any(ora_threshold$status$status == "failed"))
 
 for (comp_name in names(ranked_lists)) {
   entrezList <- make_entrez_ranked_list(ranked_lists[[comp_name]], org_db)

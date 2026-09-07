@@ -27,6 +27,24 @@ test_that("write_run_manifest records checksums and lifecycle metadata", {
   expect_match(x$runtime_signature, "^[0-9a-f]{32}$")
 })
 
+test_that("native paths resolve from a run, including external annotation references", {
+  project <- withr::local_tempdir()
+  run <- file.path(project, "analysis", "runs", "check")
+  dir.create(run, recursive=TRUE)
+  dir.create(file.path(project,"data"))
+  input <- file.path(project,"data","counts.tsv")
+  config <- file.path(run,"config.R")
+  reference <- tempfile(fileext='.sqlite'); on.exit(unlink(reference),add=TRUE)
+  writeLines('counts',input);writeLines('config',config);writeLines('reference',reference)
+  x <- write_run_manifest(run,config,input,list(test=TRUE),input_files=c(annotation_db=reference))
+  expect_equal(x$path_base,'run')
+  expect_equal(normalizePath(file.path(run,x$config_file)),normalizePath(config))
+  expect_equal(normalizePath(file.path(run,x$input_file)),normalizePath(input))
+  inv <- read.csv(file.path(run,'run_inputs.csv'))
+  expect_true(all(inv$path_base=='run'))
+  expect_equal(unname(tools::md5sum(file.path(run,inv$path))),inv$md5)
+})
+
 test_that("initialize_run_lifecycle supplies defaults and validates overrides", {
   env <- new.env(parent = emptyenv())
   expect_invisible(initialize_run_lifecycle(env))

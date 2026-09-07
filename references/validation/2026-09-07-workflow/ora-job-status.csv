@@ -1,0 +1,37 @@
+"threshold","comparison","database","direction","status","reason","input_genes","mapped_genes","terms"
+"adjusted","T_vs_C","GO","all","completed","",80,80,2
+"adjusted","T_vs_C","GO","up","completed","",40,40,1
+"adjusted","T_vs_C","GO","down","completed","",40,40,1
+"adjusted","T_vs_C","KEGG","all","completed","",80,80,2
+"adjusted","T_vs_C","KEGG","up","completed","",40,40,1
+"adjusted","T_vs_C","KEGG","down","completed","",40,40,1
+"adjusted","C_vs_T","GO","all","completed","",80,80,2
+"adjusted","C_vs_T","GO","up","completed","",40,40,1
+"adjusted","C_vs_T","GO","down","completed","",40,40,1
+"adjusted","C_vs_T","KEGG","all","completed","",80,80,2
+"adjusted","C_vs_T","KEGG","up","completed","",40,40,1
+"adjusted","C_vs_T","KEGG","down","completed","",40,40,1
+"nominal","T_vs_C","GO","all","completed","",120,120,2
+"nominal","T_vs_C","GO","up","completed","",57,57,1
+"nominal","T_vs_C","GO","down","completed","",63,63,1
+"nominal","T_vs_C","KEGG","all","completed","",120,120,2
+"nominal","T_vs_C","KEGG","up","completed","",57,57,1
+"nominal","T_vs_C","KEGG","down","completed","",63,63,1
+"nominal","C_vs_T","GO","all","completed","",120,120,2
+"nominal","C_vs_T","GO","up","completed","",63,63,1
+"nominal","C_vs_T","GO","down","completed","",57,57,1
+"nominal","C_vs_T","KEGG","all","completed","",120,120,2
+"nominal","C_vs_T","KEGG","up","completed","",63,63,1
+"nominal","C_vs_T","KEGG","down","completed","",57,57,1
+"zero","T_vs_C","GO","all","not_applicable","Only 0 mapped Entrez IDs; min_genes = 5.",0,0,0
+"zero","T_vs_C","GO","up","not_applicable","Only 0 mapped Entrez IDs; min_genes = 5.",0,0,0
+"zero","T_vs_C","GO","down","not_applicable","Only 0 mapped Entrez IDs; min_genes = 5.",0,0,0
+"zero","T_vs_C","KEGG","all","not_applicable","Only 0 mapped Entrez IDs; min_genes = 5.",0,0,0
+"zero","T_vs_C","KEGG","up","not_applicable","Only 0 mapped Entrez IDs; min_genes = 5.",0,0,0
+"zero","T_vs_C","KEGG","down","not_applicable","Only 0 mapped Entrez IDs; min_genes = 5.",0,0,0
+"zero","C_vs_T","GO","all","not_applicable","Only 0 mapped Entrez IDs; min_genes = 5.",0,0,0
+"zero","C_vs_T","GO","up","not_applicable","Only 0 mapped Entrez IDs; min_genes = 5.",0,0,0
+"zero","C_vs_T","GO","down","not_applicable","Only 0 mapped Entrez IDs; min_genes = 5.",0,0,0
+"zero","C_vs_T","KEGG","all","not_applicable","Only 0 mapped Entrez IDs; min_genes = 5.",0,0,0
+"zero","C_vs_T","KEGG","up","not_applicable","Only 0 mapped Entrez IDs; min_genes = 5.",0,0,0
+"zero","C_vs_T","KEGG","down","not_applicable","Only 0 mapped Entrez IDs; min_genes = 5.",0,0,0

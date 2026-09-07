@@ -1,0 +1,10 @@
+{"output": "provenance/cli-registration-73e7f0c7.json", "artifacts": 489, "scientific_readiness": "not_assessed"}
+{"apply": true, "added": {"RUNS.tsv": 0, "ARTIFACTS.tsv": 0}, "scientific_readiness": "not_assessed"}
+{"apply": true, "added": {"RUNS.tsv": 0, "ARTIFACTS.tsv": 0}, "scientific_readiness": "not_assessed"}
+{"output": "provenance/notebook-registration-6bcd5873.json", "artifacts": 248, "scientific_readiness": "not_assessed"}
+{"apply": true, "added": {"RUNS.tsv": 0, "ARTIFACTS.tsv": 0}, "scientific_readiness": "not_assessed"}
+{"apply": true, "added": {"RUNS.tsv": 0, "ARTIFACTS.tsv": 0}, "scientific_readiness": "not_assessed"}
+{"output": "provenance/derivative-registration-4354dc49.json", "artifacts": 176, "scientific_readiness": "not_assessed"}
+{"apply": true, "added": {"RUNS.tsv": 0, "ARTIFACTS.tsv": 0}, "scientific_readiness": "not_assessed"}
+{"apply": true, "added": {"RUNS.tsv": 0, "ARTIFACTS.tsv": 0}, "scientific_readiness": "not_assessed"}
+PASS: 3 runs registered, 861 unique artifacts, parent delivery links, idempotent imports, no inferred scientific assessment.

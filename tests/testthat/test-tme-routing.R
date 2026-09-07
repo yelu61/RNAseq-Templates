@@ -109,7 +109,9 @@ test_that("TME annotation mapping retains raw IDs and duplicate-handling provena
 
 test_that("General TME rereads all features and honors the final sample selection", {
   root <- rprojroot::find_root(rprojroot::is_git_root)
-  runner <- parse(file = file.path(root, "templates", "General", "run_analysis.R"))
+  pipeline <- new.env()
+  sys.source(file.path(root, "templates", "General", "pipeline.R"), pipeline)
+  runner <- as.list(pipeline$general_stage_code$tme)[-1]
   block <- Filter(function(x) is.call(x) && identical(x[[1]], as.name("if")) &&
                     identical(x[[2]], quote(isTRUE(RUN_TME))) && "tme_outdir" %in% all.names(x),
                     as.list(runner))

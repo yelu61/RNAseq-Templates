@@ -2,6 +2,37 @@
 
 This catalog lists the helper functions in `RNAseq_lib/` grouped by file. Each entry gives the function signature and a one-line purpose. For detailed behavior, see the inline comments in each source file.
 
+## `general_workflow.R` — shared General execution
+
+These interfaces unify General notebook and CLI execution only. The other five
+topic notebooks/runners have not been migrated to the same stage engine. See
+[General workflow contract](GENERAL_WORKFLOW.md) for status and reuse rules.
+
+- `general_stages()`
+  Return the 14 ordered General stages.
+- `create_general_workflow(config_file, run_dir, lib_dir)`
+  Validate project configuration and initialize an isolated fresh run using the shared stage implementation.
+- `run_general_stage(workflow, stage)`
+  Check prerequisites, run one pending stage and record status; completed stages are not repeated.
+- `show_general_stage(workflow, stage, max_figures = 4L)`
+  Display saved stage results in the interactive notebook.
+- `run_general_workflow(workflow)`
+  Complete the same stage sequence used by the CLI.
+- `load_general_workflow(run_dir, verify = TRUE)`
+  Restore saved state and verify recorded source checksums before reuse.
+- `derive_general_workflow(run_dir, output_dir, overrides = list())`
+  Recalculate supported downstream stages using the saved parent model; reject input/design/model changes and record lineage.
+
+## `delivery_utils.R` — portable General results
+
+- `export_results(run_dir, output_dir, derivative_dir = NULL)`
+  Validate stage/ORA status, copy saved module tables/figures, verify checksums and build local HTML navigation plus `MANIFEST.tsv`. A derivative replaces parent outputs of recalculated stages, including outputs that become empty. Destinations must be absent, empty or contain only a regular README.md, which is preserved. Original HTML/Rmd, caches and symbolic links are not exported.
+
+The CLI is `tools/export_results.R RUN_DIR RESULTS_DIR [DERIVATIVE_DIR]`.
+Delivery tables and figures use matching threshold paths; marked full-gene
+tables are stored under `02_degs/tables/<threshold>/marked/`. Stage and detailed
+job records accompany the delivery so absent/inapplicable plots remain explainable.
+
 ## `batch_utils.R` — batch effect diagnostics
 
 - `plot_pca_by_batch_pdf(vsd, batch_vec, filename, ...)`
@@ -45,7 +76,7 @@ This catalog lists the helper functions in `RNAseq_lib/` grouped by file. Each e
 - `write_all_gene_deg_results(res_list, outdir)`
   Write all-gene CSVs per comparison.
 - `write_deg_threshold_outputs(deg_by_threshold, outdir, ...)`
-  Write threshold-specific CSVs and summary.
+  Write filtered DEG CSVs under each threshold, marked all-gene tables under `marked/<threshold>/`, and summaries; empty DEG tables retain headers.
 - `summarize_lfc_strategies(res_list, threshold_grid, ...)`
   Compare raw vs shrunken LFC DEG counts.
 - `write_lfc_strategy_summary(...)`
@@ -71,6 +102,8 @@ This catalog lists the helper functions in `RNAseq_lib/` grouped by file. Each e
 
 ## `enrichment_utils.R` — enrichment execution
 
+- `resolve_enrichment_reference(reference)`
+  Resolve frozen Entrez TERM2GENE/TERM2NAME tables, file paths, GSON or RDS references; preserve explicit GO ontology assignments.
 - `map_symbols_to_entrez(symbols, org_db)`
   Symbol → Entrez ID mapping with deduplication.
 - `make_entrez_ranked_list(gene_list, org_db)`
@@ -90,7 +123,7 @@ This catalog lists the helper functions in `RNAseq_lib/` grouped by file. Each e
 - `write_gsea_tables(gsea_result, filename)`
   Export the complete table and a companion `_quality.csv`, including zero-significant results.
 - `run_threshold_ora(res_list, threshold_grid, org_db, ...)`
-  Multi-threshold ORA loop across comparisons.
+  Execute all declared tiers, comparisons, GO/KEGG databases and all/up/down directions; return results, summary and job statuses, preserving empty outputs and explicit failures.
 - `enrich_result_to_df(enrich_result)`
   Safe conversion to data frame.
 - `build_multi_comparison_enrich_df(result_map, ...)`
@@ -134,7 +167,7 @@ This catalog lists the helper functions in `RNAseq_lib/` grouped by file. Each e
 - `write_preprocessing_summary(summary_file, rows)`
   Write preprocessing summary CSV.
 - `write_deg_excel(deg_by_threshold, outdir, filename)`
-  Multi-threshold DEG Excel export.
+  Export filtered multi-threshold DEG worksheets and a threshold/comparison count summary; empty sets remain represented.
 - `write_all_genes_excel(res_list, outdir, filename)`
   All-gene results Excel export.
 
