@@ -146,7 +146,7 @@ For a step-by-step guide, see [GETTING_STARTED.md](GETTING_STARTED.md).
 ```text
 notebooks/
   RNAseq_General.ipynb                  # standard DESeq2 DE (start here)
-  RNAseq_General_RunReview.R/.ipynb     # optional compatibility/review interface
+  RNAseq_General_RunReview.R/.ipynb     # optional review notebook + paired Jupytext source
   RNAseq_limma_voom_Template.ipynb      # limma-voom alternative
   RNAseq_TimeCourse_Template.ipynb      # Mfuzz time-series clustering
   RNAseq_TME_Deconvolution_Template.ipynb  # immune/stromal deconvolution
@@ -290,6 +290,8 @@ run_general_workflow(wf)  # complete remaining stages
 `RNAseq_General_RunReview` is an optional compatibility/review tool, not a
 required second notebook. Formal notebook runs and CLI runs use the same
 configuration snapshot, execution-status gate and portable exporter.
+Its `.R` file is the notebook's paired Jupytext source for review and tests;
+see [notebook file roles](notebooks/README.md).
 
 Before running, set and print an explicit output root. Do not execute with
 `notebooks/` as the working/output directory: relative paths such as `1-DEG/`
@@ -435,9 +437,10 @@ For low-DEG projects, append a clearly labelled exploratory row such as `name = 
 
 ## Documentation
 
+- [references/README.md](references/README.md): current guides versus dated audit/validation evidence.
 - [references/GENERAL_WORKFLOW.md](references/GENERAL_WORKFLOW.md): shared General stages, notebook/CLI APIs, derivatives, threshold coverage and portable delivery.
 - [BEST_PRACTICES.md](BEST_PRACTICES.md): the canonical end-to-end project lifecycle (configure → run → register → report → publish → curate) and the definition of done.
-- [references/FREEZE_AUDIT.md](references/FREEZE_AUDIT.md): verified freeze status, known limitations and maintenance acceptance criteria.
+- [references/FREEZE_AUDIT.md](references/FREEZE_AUDIT.md): historical v0.11.1 maintenance acceptance; use the current workflow guide for execution.
 - [GETTING_STARTED.md](GETTING_STARTED.md): zero-programming-experience guide (Chinese).
 - [references/PARAMETER_REFERENCE.md](references/PARAMETER_REFERENCE.md): glossary of all notebook parameters.
 - [references/FUNCTION_CATALOG.md](references/FUNCTION_CATALOG.md): index of `RNAseq_lib` helpers.

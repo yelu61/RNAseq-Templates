@@ -20,19 +20,24 @@ This guide lists common issues and how to fix them.
 5. Installing `IOBR` is not sufficient for a guaranteed offline run. Its
    deconvolution methods may fetch reference bundles on first use. Run the
    requested methods once while online to populate their cache, or set
-   `RUN_IOBR <- FALSE` and use the deterministic native ESTIMATE/ssGSEA path.
+   `RUN_TME_IOBR <- FALSE` in General (`RUN_IOBR <- FALSE` in the TME template)
+   if the agreed analysis scope permits native ESTIMATE/ssGSEA only.
 
 ### Q: Notebook reports `could not find function "..."`
 
 - Make sure the notebook's `LIB_DIR` points to the correct `RNAseq_lib/` directory.
-- Re-run the library-loading cell (cell-4 in most notebooks).
-- Ensure all helpers are sourced, including new files such as `batch_utils.R` or `design_utils.R`.
+- In current General, inspect the first configuration/loading cell and confirm
+  that the selected backend contains `general_workflow.R`. A locked old backend
+  may lack this API; do not combine a new notebook with unsupported old code.
+- For topic notebooks, use their documented library-loading cell; cell numbers vary.
 
 ## Input Files
 
 ### Q: Error "Input file not found"
 
-- Check that `INPUT_FILE` path is correct. If the file is in `./0-Data/`, use `./0-Data/your_file.tsv`.
+- Prefer an absolute `INPUT_FILE`. Relative input paths resolve from the native
+  run directory, not the notebook or config directory; `./0-Data/` only works
+  when that directory actually exists below the selected run root.
 - In RStudio, use the Files pane to verify the file exists and the name is spelled correctly.
 
 ### Q: "Count columns contain non-numeric or missing values"
@@ -63,9 +68,12 @@ This guide lists common issues and how to fix them.
 ### Q: 0 DEGs at all thresholds
 
 - Verify group assignments are correct.
-- Check that `GROUP_LEVELS` order matches your intended control/treatment direction.
-- Try a looser threshold (e.g., `p_cutoff = 0.10`, `log2fc = 0.5`).
-- For very small sample sizes, DESeq2 may report all NA p-values; check the warning messages.
+- Check the numerator and denominator in `COMPARISONS`, the model and sample QC.
+- Inspect missing statistics, filtering and model diagnostics. Small groups do
+  not by themselves establish the cause of NA values.
+- Keep the planned primary threshold. Additional cutoffs may be declared as
+  sensitivity/exploratory tiers with a reason; do not tune them solely to create
+  positive results. Current General propagates all declared tiers downstream.
 
 ### Q: "GO ORA skipped: only X mapped Entrez IDs"
 
@@ -81,7 +89,9 @@ This guide lists common issues and how to fix them.
 
 ### Q: Some PDF plots are missing
 
-- Missing plots usually mean there were no significant terms/genes to visualize. Check the console messages.
+- Inspect `workflow_status.csv`, `workflow_jobs.csv` and `ORA_job_status.csv`
+  in a current General run. Distinguish empty/not-applicable/disabled jobs from
+  failures and incomplete execution; an absent plot alone does not prove a null result.
 - Verify that `3-Visualization/` directory was created and you have write permission.
 
 ### Q: Batch PCA not generated
@@ -91,13 +101,19 @@ This guide lists common issues and how to fix them.
 
 ### Q: PDF plots fail with "failed to load cairo DLL" / X11 errors
 
-- This is an environment issue (missing X11/cairo), not an analysis error. The analysis tables (CSV) are still produced.
-- On macOS install XQuartz; on Linux install `libx11`/`cairo` dev packages. The demo smoke tests only require PDF figures when `capabilities("cairo")` is available.
+- Inspect device support and the actual error. Tables already written may be
+  usable, but a failed requested plotting stage leaves the workflow incomplete.
+  Repair the required device dependencies and verify the affected plots before delivery.
 
 ### Q: HTML report is skipped
 
-- Report generation prefers the **quarto** CLI (https://quarto.org) plus the R `quarto` package. Without Quarto it automatically falls back to **rmarkdown** rendering the bundled `reports/analysis_report.Rmd` twin, so the report works out of the box. Only if neither renderer is installed does the notebook print a message and continue.
-- The report only assembles already-saved CSV/PDF outputs, so re-running just the report cell after installing quarto/rmarkdown is enough.
+- Check `GENERATE_HTML_REPORT`. A requested General report failure is an error;
+  it is not silently treated as a completed run. Rendering prefers Quarto and
+  falls back to the bundled rmarkdown twin when available; a compatible renderer
+  and its dependencies must actually be installed.
+- Continue a failed report stage only with a verified unchanged workflow, or
+  use the independent report renderer for completed saved results. An immutable
+  finalized run should remain preserved; render revisions in a separate copy/output.
 
 ## TCGA / GEO
 
@@ -134,7 +150,10 @@ This guide lists common issues and how to fix them.
 This protects old results, even if a new configuration disables their module.
 Create a new `analysis/runs/<run_id>/` and point input paths to immutable source
 files or a previous run. Do not copy a previous run's `1-DEG/` into the new run.
-For figure/report-only changes, use RunReview or the independent report renderer.
+For supported downstream changes in a verified current General run, use
+`derive_general_workflow()` or the General visualization wrapper. RunReview is
+optional for existing/legacy runs; the report renderer handles technical reports.
+Do not fabricate saved state to make a legacy run pass the new derivative contract.
 
 ### Q: GSEA has a nonempty table but no automatic plots
 
@@ -151,6 +170,8 @@ input-overlap filtering received correctness fixes. limma now applies
 `MIN_SAMPLE_FRAC`; set it to zero only when intentionally reproducing the old
 edgeR-only filter. Use a new run and record its parent/change note; do not
 rename or overwrite old results. See [FREEZE_AUDIT.md](FREEZE_AUDIT.md).
+For fixes after that baseline, use [HISTORICAL_RESULT_REVIEW.md](HISTORICAL_RESULT_REVIEW.md)
+and match the actual old revision, configuration and execution path.
 
 ## Still stuck?
 

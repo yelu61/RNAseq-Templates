@@ -1,3 +1,12 @@
+test_that("RunReview text and notebook contain the same ordered R expressions", {
+  root <- rprojroot::find_root(rprojroot::is_git_root, path = getwd())
+  notebook <- jsonlite::fromJSON(file.path(root, "notebooks", "RNAseq_General_RunReview.ipynb"), simplifyVector = FALSE)
+  code <- vapply(Filter(function(cell) identical(cell$cell_type, "code"), notebook$cells),
+                 function(cell) paste(unlist(cell$source), collapse = ""), character(1))
+  expect_equal(parse(file = file.path(root, "notebooks", "RNAseq_General_RunReview.R"), keep.source = FALSE),
+               parse(text = paste(code, collapse = "\n"), keep.source = FALSE))
+})
+
 test_that("run-review notebook is read-only with respect to core analysis", {
   root <- if (exists("repo_root", inherits = TRUE)) {
     get("repo_root", inherits = TRUE)

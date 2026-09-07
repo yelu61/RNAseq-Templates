@@ -143,6 +143,8 @@ Rscript /path/to/backend/tools/export_results.R \
 `RNAseq_General_RunReview` 保留为可选兼容/审阅工具，不要求每个项目额外
 创建第二本 notebook。常规补图、阈值展开、局部重算和结果打包使用共享接口；
 只有研究特有的新对比或新方法才增加项目实现。
+同名 `.R` 是该复查 notebook 的 Jupytext 文本表示，保留在 `notebooks/` 便于同步和测试，
+不是额外 runner；见[文件职责说明](../../notebooks/README.md)。
 
 `1-DEG/vsd_matrix.csv`、`colData.csv` 及保存对象仍可供 WGCNA、TimeCourse
 等下游使用；TME 则需要原始 counts 与长度计算的 TPM，不能使用 VST 替代。

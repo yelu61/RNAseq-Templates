@@ -5,6 +5,13 @@ not an unconstrained model-written narrative. Its job is to make every analysis
 domain discoverable, connect conclusions to saved evidence, and keep inference
 within the limits of the experimental design.
 
+The portable exporter's `results/README.html` is a separate navigation page.
+Its file/link checks do not satisfy this report's scientific review. The
+exporter excludes original report HTML/Rmd; a revised technical or authored
+narrative report must be validated and packaged with self-contained resources
+before being added to the final delivery. Preserve finalized native run bytes
+when rendering a revision.
+
 ## Coverage rule
 
 Every analysis domain must have one explicit state in

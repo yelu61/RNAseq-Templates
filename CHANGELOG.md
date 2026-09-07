@@ -10,6 +10,11 @@ version bump, tag or release has been made.
 
 ### General workflow integration — 2026-09-07
 
+- Clarified RunReview's co-located Jupytext text/notebook pair and added a
+  regression comparing their ordered R expressions. Refreshed template selection,
+  troubleshooting and narrative-report paths/limits; indexed current references
+  separately from historical evidence and documented staged legacy-review effort.
+
 - Documented conditional historical-result impacts and minimal correction
   scope, including earlier FPKM/sample-alignment and secondary-test fixes.
   Updated skill guidance to preserve original runs, match actual backend
