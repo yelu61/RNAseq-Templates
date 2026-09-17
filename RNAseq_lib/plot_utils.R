@@ -1754,16 +1754,19 @@ prepare_theme_dotplot_df <- function(theme_hits,
 }
 
 # Draw a publication-quality theme dot-heatmap and save as PDF.
+# Layout: nested y strips (figure_group outer, theme inner) on the left, wrapped
+# term labels on the right. Long "group: theme" strip titles and the 12-inch
+# height cap used to truncate strips and squeeze labels beyond readability.
 plot_theme_dotheatmap_pdf <- function(plot_df,
                                        filename,
                                        title = "Enrichment Theme Dot-heatmap",
                                        subtitle = NULL,
                                        comparison_col = "comparison",
                                        count_col = "Count",
-                                       width = 7.2,
+                                       width = 10,
                                        height = NULL,
-                                       max_width = 12,
-                                       max_height = 12,
+                                       max_width = 16,
+                                       max_height = 22,
                                        fill_name = expression(-log[10]("adj. P")),
                                        size_name = "Gene count") {
   if (nrow(plot_df) == 0) {
@@ -1771,12 +1774,22 @@ plot_theme_dotheatmap_pdf <- function(plot_df,
     return(invisible(NULL))
   }
   use_group_in_strip <- dplyr::n_distinct(plot_df$figure_group) > 1
-  plot_df$facet_label <- if (use_group_in_strip) {
-    paste(plot_df$figure_group, plot_df$theme, sep = ": ")
+  # Wrap long term labels (keeps the significance-based factor order).
+  plot_df$label <- forcats::fct_relabel(plot_df$label, ~ stringr::str_wrap(.x, width = 38))
+
+  row_vars <- if (use_group_in_strip) {
+    ggplot2::vars(figure_group, theme)
   } else {
-    as.character(plot_df$theme)
+    ggplot2::vars(theme)
   }
-  plot_df$facet_label <- factor(plot_df$facet_label, levels = unique(plot_df$facet_label))
+  facet_labeller <- if (use_group_in_strip) {
+    ggplot2::labeller(
+      figure_group = ggplot2::label_wrap_gen(14),
+      theme = ggplot2::label_wrap_gen(20)
+    )
+  } else {
+    ggplot2::labeller(theme = ggplot2::label_wrap_gen(20))
+  }
 
   p <- ggplot2::ggplot(plot_df, ggplot2::aes(x = .data[[comparison_col]], y = .data$label)) +
     ggplot2::geom_point(
@@ -1791,7 +1804,8 @@ plot_theme_dotheatmap_pdf <- function(plot_df,
     ) +
     ggplot2::scale_size_continuous(range = c(1.6, 5.8), name = size_name) +
     ggplot2::facet_grid(
-      facet_label ~ ., scales = "free_y", space = "free_y", switch = "y"
+      rows = row_vars, scales = "free_y", space = "free_y",
+      switch = "y", labeller = facet_labeller
     ) +
     ggplot2::labs(title = title, subtitle = subtitle, x = NULL, y = NULL) +
     theme_publication(base_size = 8) +
@@ -1803,8 +1817,8 @@ plot_theme_dotheatmap_pdf <- function(plot_df,
       strip.placement = "outside",
       strip.background.y = ggplot2::element_rect(fill = "#464C55", color = NA),
       strip.text.y.left = ggplot2::element_text(angle = 0, face = "bold", color = "white", size = 7),
-      axis.text.x = ggplot2::element_text(angle = 35, hjust = 1, vjust = 1, size = 7),
-      axis.text.y = ggplot2::element_text(size = 6.5, hjust = 0),
+      axis.text.x = ggplot2::element_text(angle = 35, hjust = 1, vjust = 1, size = 7.5),
+      axis.text.y = ggplot2::element_text(size = 7, hjust = 0),
       axis.ticks.y = ggplot2::element_blank(),
       plot.title = ggplot2::element_text(face = "bold", size = 9),
       plot.subtitle = ggplot2::element_text(size = 7, color = "grey35"),
@@ -1812,7 +1826,12 @@ plot_theme_dotheatmap_pdf <- function(plot_df,
     )
 
   if (is.null(height)) {
-    height <- max(5.2, 0.22 * dplyr::n_distinct(plot_df$label) + 0.42 * dplyr::n_distinct(plot_df$facet_label))
+    label_lines <- nchar(gsub("[^\n]", "", levels(plot_df$label))) + 1L
+    n_single <- sum(label_lines == 1L)
+    n_multi <- sum(label_lines > 1L)
+    n_strips <- dplyr::n_distinct(plot_df$theme) +
+      if (use_group_in_strip) dplyr::n_distinct(plot_df$figure_group) else 0L
+    height <- max(5.2, 0.17 * n_single + 0.27 * n_multi + 0.2 * n_strips + 1.5)
   }
   if (!is.numeric(width) || length(width) != 1 || !is.finite(width) || width <= 0 ||
       !is.numeric(height) || length(height) != 1 || !is.finite(height) || height <= 0) {
@@ -1839,7 +1858,7 @@ plot_theme_dotheatmap_from_results <- function(result_map,
                                               ontology_filter = "BP",
                                               top_n = 6,
                                               comparison_col = "comparison",
-                                              width = 7.2,
+                                              width = 10,
                                               height = NULL) {
   result_map <- lapply(result_map, function(obj) {
     if ("NES" %in% names(as.data.frame(obj))) significant_gsea_terms(obj) else obj
