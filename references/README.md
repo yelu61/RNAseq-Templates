@@ -8,6 +8,7 @@
 | General 分步执行、阈值、派生和导出 | [GENERAL_WORKFLOW.md](GENERAL_WORKFLOW.md) |
 | 配置参数及共享函数 | [PARAMETER_REFERENCE.md](PARAMETER_REFERENCE.md)、[FUNCTION_CATALOG.md](FUNCTION_CATALOG.md) |
 | 原生 run 与独立分享包 | [PROJECT_OUTPUT_LAYOUT.md](PROJECT_OUTPUT_LAYOUT.md) |
+| RNAseq/TCGA 职责、当前成果更新、自由分组与归档 | [RESULTS_LIFECYCLE.md](RESULTS_LIFECYCLE.md) |
 | 排查运行或输出问题 | [TROUBLESHOOTING.md](TROUBLESHOOTING.md) |
 | 技术报告和项目叙述报告 | [REPORT_CONTRACT.md](REPORT_CONTRACT.md)、[NARRATIVE_REPORT.md](NARRATIVE_REPORT.md) |
 | 图形和特定参考资源 | [VISUALIZATION_STYLE_GUIDE.md](VISUALIZATION_STYLE_GUIDE.md)、[CIBERSORT/README.md](CIBERSORT/README.md) |
@@ -19,6 +20,7 @@ General 当前入口以 `GENERAL_WORKFLOW.md` 为准；各专题的实际参数�
 
 ## 历史审计与验收证据
 
+- [RESULTS_LIFECYCLE_VALIDATION_2026-09-17.md](RESULTS_LIFECYCLE_VALIDATION_2026-09-17.md)：双后端成果登记、自由布局、更新/回退/交付及归档保护验收。
 - [FREEZE_AUDIT.md](FREEZE_AUDIT.md)：2026-08-31 维护基线及当时使用边界。
 - [WORKFLOW_INTEGRATION_AUDIT.md](WORKFLOW_INTEGRATION_AUDIT.md)：2026-09-07 修改前的入口/交付问题，文首链接后续实现状态。
 - `validation/<date>/`：对应阶段的日志、校验值和检查脚本；查看各目录 README 确定验证范围。

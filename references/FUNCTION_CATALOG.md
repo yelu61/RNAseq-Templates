@@ -25,10 +25,14 @@ topic notebooks/runners have not been migrated to the same stage engine. See
 
 ## `delivery_utils.R` — portable General results
 
-- `export_results(run_dir, output_dir, derivative_dir = NULL)`
+- `describe_results(run_dir, derivative_dir = NULL)`
+  Read-only effective inventory, source directories and execution status; composes parent/derivative with the same checks as export. Does not assess scientific readiness.
+- `export_results(run_dir, output_dir, derivative_dir = NULL, layout = NULL)`
   Validate stage/ORA status, copy saved module tables/figures, verify checksums and build local HTML navigation plus `MANIFEST.tsv`. A derivative replaces parent outputs of recalculated stages, including outputs that become empty. Destinations must be absent, empty or contain only a regular README.md, which is preserved. Original HTML/Rmd, caches and symbolic links are not exported.
 
-The CLI is `tools/export_results.R RUN_DIR RESULTS_DIR [DERIVATIVE_DIR]`.
+The CLI is `tools/export_results.R RUN_DIR RESULTS_DIR [DERIVATIVE_DIR] [--layout layout.tsv]`.
+Optional layout columns `source_run_id`, `source_path`, `path` remap presentation
+files without dropping outputs, moving provenance or requiring panel IDs.
 Delivery tables and figures use matching threshold paths; marked full-gene
 tables are stored under `02_degs/tables/<threshold>/marked/`. Stage and detailed
 job records accompany the delivery so absent/inapplicable plots remain explainable.

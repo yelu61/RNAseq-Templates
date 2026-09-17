@@ -258,3 +258,67 @@ test_that("recomputed empty thresholds remove stale parent results but retain fi
   expect_true(any(manifest$stage == "gsea"))
   expect_true(any(manifest$stage == "gsva"))
 })
+
+test_that("public inventory is read-only and layout freely groups artifacts without losing ancestry", {
+  f <- delivery_fixture()
+  on.exit(unlink(f$root, recursive = TRUE))
+  before <- list.files(f$root, recursive = TRUE, all.files = TRUE)
+  description <- describe_results(f$run)
+  expect_identical(description$backend, "rnaseq-templates")
+  expect_identical(description$scientific_readiness, "not_assessed")
+  expect_identical(list.files(f$root, recursive = TRUE, all.files = TRUE), before)
+  layout <- data.frame(source_run_id = "primary",
+                       source_path = c("3-Visualization/standard/DEG/Volcano_T_vs_C.pdf",
+                                       "1-DEG/standard/DEG_results_T_vs_C.csv"),
+                       path = c("主要比较/差异表达.pdf", "主要比较/候选基因.csv"))
+  output <- file.path(f$root, "results")
+  manifest <- export_results(f$run, output, layout = layout)
+  expect_true(all(file.exists(file.path(output, layout$path))))
+  expect_setequal(manifest$source_path, description$artifacts$source_path)
+  selected <- manifest[match(layout$path, manifest$path), ]
+  expect_identical(selected$source_path, layout$source_path)
+  expect_identical(selected$md5, unname(tools::md5sum(file.path(f$run, layout$source_path))))
+  expect_true(file.exists(file.path(output, "00_report/provenance/workflow_status.csv")))
+  html <- paste(readLines(file.path(output, "README.html")), collapse = "\n")
+  expect_match(html, utils::URLencode("主要比较", reserved = TRUE), fixed = TRUE)
+})
+
+test_that("unsafe or ambiguous delivery layouts are rejected before writing", {
+  f <- delivery_fixture()
+  on.exit(unlink(f$root, recursive = TRUE))
+  description <- describe_results(f$run)
+  layout <- data.frame(source_run_id = "primary", source_path = f$native_paths[[1]], path = "ok.csv")
+  output <- file.path(f$root, "results")
+  for (bad in c("../escape.csv", "/absolute.csv", "nested/../escape.csv", "nested//file.csv",
+                "~/escape.csv", "C:/escape.csv", "dir\\file.csv", "README.html", "MANIFEST.tsv")) {
+    layout$path <- bad
+    expect_error(export_results(f$run, output, layout = layout), "safe relative")
+    expect_false(dir.exists(output))
+  }
+  layout$path <- "safe.csv"
+  layout$source_path <- "absent.csv"
+  expect_error(export_results(f$run, output, layout = layout), "absent")
+  layout$source_path <- "workflow_status.csv"
+  expect_error(export_results(f$run, output, layout = layout), "provenance")
+  layout$source_path <- f$native_paths[[1]]
+  expect_error(export_results(f$run, output, layout = rbind(layout, layout)), "duplicate source")
+  layout <- rbind(layout, transform(layout, source_path = f$native_paths[[2]], path = "SAFE.csv"))
+  expect_error(export_results(f$run, output, layout = layout), "duplicate destinations")
+  layout$path <- c("folder", "folder/file.csv")
+  expect_error(export_results(f$run, output, layout = layout), "file/directory")
+})
+
+test_that("CLI accepts a free layout while preserving its original positional interface", {
+  f <- delivery_fixture()
+  on.exit(unlink(f$root, recursive = TRUE))
+  layout <- data.frame(source_run_id = "primary", source_path = f$native_paths[[1]],
+                       path = "shared topic/all genes.csv")
+  layout_file <- file.path(f$root, "layout.tsv")
+  utils::write.table(layout, layout_file, sep = "\t", row.names = FALSE, quote = TRUE)
+  output <- file.path(f$root, "shared results")
+  script <- normalizePath(testthat::test_path("..", "..", "tools", "export_results.R"))
+  result <- system2(file.path(R.home("bin"), "Rscript"),
+                    shQuote(c(script, f$run, output, "--layout", layout_file)), stdout = TRUE, stderr = TRUE)
+  expect_null(attr(result, "status"))
+  expect_true(file.exists(file.path(output, layout$path)))
+})

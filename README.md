@@ -280,6 +280,19 @@ The destination may be absent, empty, or contain only a regular scaffolded
 `README.md`, which is preserved verbatim; other populated destinations are
 refused.
 
+The module layout is a default, not a panel or manuscript structure. Use
+`describe_results(run_dir, derivative_dir = NULL)` from `delivery_utils.R` to
+inspect the effective saved artifacts without writing. An optional `--layout
+layout.tsv` maps `source_run_id`, `source_path`, `path` to freely named delivery
+locations; unspecified files retain their default locations and provenance is
+preserved. It does not rerun analyses or change the set of exported thresholds.
+
+For ongoing projects, use the shared registry and explicit result selection to
+update the current `results/`, retain a rollback, and freeze milestone releases.
+The two backends keep their own native bundles; the bulk skill adapts their
+metadata and the project manager owns current-result operations. See
+[result lifecycle and backend boundaries](references/RESULTS_LIFECYCLE.md).
+
 ### Option B — notebook (primary interactive interface)
 
 Use `RNAseq_General.ipynb` to execute and inspect the shared stages in order.

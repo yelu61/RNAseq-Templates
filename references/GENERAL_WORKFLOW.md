@@ -11,6 +11,7 @@ to distinguish numerical defects from output and layout changes before reuse.
 | Component | Responsibility |
 |---|---|
 | RNAseq-Templates | Shared analysis implementation, saved state, complete threshold outputs, execution status and portable export |
+| TCGA toolkit | Public-cohort acquisition/preparation, clinical and multi-omics tasks, native input/output manifests |
 | bulk-rnaseq-analysis | Input/design checks, project configuration, workflow selection, execution acceptance and biological interpretation |
 | manage-research-project | Project structure, protected source data, provenance, current-result registration and archival |
 
@@ -205,7 +206,7 @@ Rscript /path/to/pinned/RNAseq-Templates/tools/export_results.R \
   /path/to/project/analysis/runs/key_genes_review
 ```
 
-The R interface is `export_results(run_dir, output_dir, derivative_dir = NULL)`
+The R interface is `export_results(run_dir, output_dir, derivative_dir = NULL, layout = NULL)`
 after sourcing `RNAseq_lib/delivery_utils.R`. The destination must be absent,
 empty, or contain only a regular `README.md` from project scaffolding. That
 README is preserved byte-for-byte and linked from the new navigation. A
@@ -238,3 +239,26 @@ Caches and original report HTML/Rmd are excluded from this package; the
 generated navigation does not claim to be a new biological narrative report.
 Separately authored reports should be reviewed and packaged with their own
 self-contained resources before being added to a final research handover.
+
+## Freely organized current results
+
+`describe_results(run_dir, derivative_dir = NULL)` is the public read-only
+inventory behind export. It returns effective artifacts, stage status, source
+directories and `scientific_readiness="not_assessed"`; parent/derivative checks
+are identical to export, including removal of superseded empty-stage outputs.
+
+For a one-time export, pass a data.frame `layout` with `source_run_id`,
+`source_path`, `path`, or a TSV through CLI `--layout`. This remaps chosen saved
+files into arbitrary presentation folders without removing other artifacts or
+recalculating statistics. Provenance keeps stable locations. Unknown sources,
+traversal, reserved navigation names and destination collisions are refused.
+Neither panel IDs nor figure numbering are required.
+
+For recurring updates, the bulk skill maps native RNAseq/TCGA runs to the shared
+RUNS/ARTIFACTS registries. The manager's result lifecycle tool selects immutable
+artifact IDs and publishes physical copies into the project's mapped results
+root. Explicit selections can combine several runs/backends and research
+questions. A new completed run is a candidate until selected; time ordering
+does not make it current. Current results, a single previous snapshot and frozen
+releases have distinct purposes. See [RESULTS_LIFECYCLE](RESULTS_LIFECYCLE.md) for
+operations, migration boundaries and archive protection.

@@ -219,10 +219,9 @@
   list(artifacts = mapped, thresholds = thresholds, default = default)
 }
 
-# A populated destination is never overwritten, except a lone README.md is
-# preserved during first export into a scaffolded project. Derivatives override
-# only saved artifact paths; their immutable parent state is checked first.
-export_results <- function(run_dir, output_dir, derivative_dir = NULL) {
+# Public, read-only inventory shared by notebook, CLI and delivery adapters.
+# Derivatives replace their recomputed stages, including stages with no outputs.
+describe_results <- function(run_dir, derivative_dir = NULL) {
   if (.delivery_is_link(run_dir)) stop("Source run cannot be a symbolic link.")
   run_dir <- normalizePath(path.expand(run_dir), mustWork = TRUE)
   if (!dir.exists(run_dir)) stop("run_dir must be a directory.")
@@ -264,6 +263,50 @@ export_results <- function(run_dir, output_dir, derivative_dir = NULL) {
     title <- paste(basename(run_dir), "+", basename(derivative_dir))
   }
   if (!any(mapped$kind %in% c("tables", "figures"))) stop("No saved analysis tables or figures to export.")
+  list(backend = "rnaseq-templates", status = status, artifacts = mapped,
+       source_dirs = source_dirs, title = title,
+       scientific_readiness = "not_assessed")
+}
+
+.delivery_layout <- function(mapped, layout) {
+  if (is.null(layout)) return(mapped)
+  required <- c("source_run_id", "source_path", "path")
+  if (!is.data.frame(layout) || !all(required %in% names(layout))) {
+    stop("layout must be a data.frame with source_run_id, source_path and path.")
+  }
+  layout <- layout[, required, drop = FALSE]
+  if (anyNA(layout) || any(!nzchar(as.matrix(layout)))) stop("Layout fields must not be missing or empty.")
+  key <- function(x) paste(x$source_run_id, x$source_path, sep = "\n")
+  if (anyDuplicated(key(layout))) stop("Layout has duplicate source identities.")
+  index <- match(key(layout), key(mapped))
+  if (anyNA(index)) stop("Layout source is absent from the effective run/derivative inventory.")
+  # Provenance and navigation retain stable locations; presentation files may
+  # use any safe project-chosen name, without figure or panel numbering.
+  if (any(mapped$kind[index] == "provenance")) stop("Layout cannot relocate provenance files.")
+  parts <- strsplit(as.character(layout$path), "/", fixed = TRUE)
+  unsafe <- vapply(parts, function(x) any(!nzchar(x) | x %in% c(".", "..")), logical(1))
+  if (any(unsafe) || any(endsWith(layout$path, "/")) || any(grepl("^[~/]|^[A-Za-z]:|[\\\\\t\r\n]", layout$path)) ||
+      any(grepl("(^|/)(MANIFEST.tsv|README.html|README.md)$", layout$path))) {
+    stop("Layout destinations must be safe relative file paths, excluding reserved index names.")
+  }
+  mapped$path[index] <- as.character(layout$path)
+  folded <- tolower(mapped$path)
+  if (anyDuplicated(folded)) stop("Layout has duplicate destinations (including case-only collisions).")
+  for (path in folded) {
+    if (any(startsWith(folded, paste0(path, "/")))) stop("Layout has file/directory collisions.")
+  }
+  mapped
+}
+
+# A populated destination is never overwritten, except a lone README.md is
+# preserved during first export. Current-selection updates/rollback belong to
+# the generic project manager, which reads registered immutable artifacts.
+export_results <- function(run_dir, output_dir, derivative_dir = NULL, layout = NULL) {
+  description <- describe_results(run_dir, derivative_dir)
+  mapped <- .delivery_layout(description$artifacts, layout)
+  status <- description$status
+  source_dirs <- description$source_dirs
+  title <- description$title
   output_dir <- path.expand(output_dir)
   parent <- normalizePath(dirname(output_dir), mustWork = TRUE)
   output_dir <- file.path(parent, basename(output_dir))

@@ -8,6 +8,18 @@ The released `v0.11.x` baseline remains feature-frozen. The following
 user-approved workflow development is recorded below; no
 version bump, tag or release has been made.
 
+### Shared result lifecycle — 2026-09-17
+
+- Added read-only `describe_results()` and optional custom delivery layout to
+  `export_results()` / `tools/export_results.R --layout`. Free file grouping
+  preserves all saved outputs, threshold coverage and source checksums without
+  requiring figure/panel numbering or statistical recomputation.
+- Documented the RNAseq/TCGA/backend-skill/project-manager boundary and shared
+  artifact selection, current-result updates, rollback, portable releases and
+  reference-aware archive planning. Native one-time exports remain immutable.
+- Added regression coverage for inventory parity, free Unicode paths,
+  provenance preservation, invalid mappings, collisions and the CLI interface.
+
 ### General workflow integration — 2026-09-07
 
 - Clarified RunReview's co-located Jupytext text/notebook pair and added a

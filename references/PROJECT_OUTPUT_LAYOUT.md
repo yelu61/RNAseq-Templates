@@ -94,7 +94,7 @@ The optional RunReview notebook is not required to make a notebook run formal.
 ## Export and share General results
 
 Run `tools/export_results.R RUN_DIR RESULTS_DIR [DERIVATIVE_DIR]` or use
-`export_results(run_dir, output_dir, derivative_dir = NULL)`. The exporter
+`export_results(run_dir, output_dir, derivative_dir = NULL, layout = NULL)`. The exporter
 requires completed `finalize`, resolved stage statuses and no failed/incomplete
 ORA jobs. An absent/empty destination is accepted; a lone ordinary `README.md`
 from project scaffolding is preserved byte-for-byte. Other populated

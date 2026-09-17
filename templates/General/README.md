@@ -61,6 +61,11 @@ results/05_custom_genes/
 在项目索引中记录当前交付来源；不让分享者到多个历史 `v*` 目录寻找结果。
 导出器保存实体文件，收件人不需要原始 run 或符号链接。
 
+以上模块布局是一次性导出的默认值，不要求按 panel 或 Fig 编号组织。
+持续更新的项目使用[成果管理接口](../../references/RESULTS_LIFECYCLE.md)：
+选择登记过的成果并自由指定展示路径，更新当前 `results/`、保留一次回退，
+在投稿或结题时冻结独立交付包。后端仍保存完整阈值和阶段结果。
+
 `config.R` 的 `RUN_ROLE`、`PARENT_RUN_ID`、`RUN_CHANGE_NOTE` 和
 `RUN_RETENTION` 记录 candidate/canonical/sensitivity 等生命周期信息。完成
 多个 run 后执行 `Rscript /path/to/backend/tools/build_run_registry.R /path/to/project/analysis/runs`，
@@ -156,6 +161,12 @@ Rscript /path/to/backend/tools/export_results.R \
 并在新导航中链接。其他非空目录拒绝覆盖。导出器核对父状态校验和，替换重算阶段的全部旧产物，避免
 零结果或删去阈值后仍交付旧图。原始 HTML/Rmd 和模型缓存不直接放进分享包，
 导航由导出器重新生成；项目叙述报告应另外完成内容和资源验收。
+
+`describe_results(run_dir, derivative_dir = NULL)` 提供只读的有效成果清单，
+与导出器使用同一套父/派生运行验收。可给导出命令增加 `--layout layout.tsv`，
+该 TSV 的三列为 `source_run_id`、`source_path`、`path`；最后一列是自定义
+交付相对路径，例如 `主要比较/差异表达.pdf`。未列出的文件保持默认位置，
+来源记录保持完整，不触发任何统计重算。R 接口对应 `export_results(..., layout = layout)`。
 
 `workflow_status.csv` 记录全部阶段，ORA 另有 `ORA_job_status.csv`。失败、
 未完成或缺少必要状态时不能导出为完成交付；`empty`、`not_applicable`、
