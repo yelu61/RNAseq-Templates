@@ -14,7 +14,7 @@ concurrency:
 jobs:
   smoke-test:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 110
     env:
       # Pin the package library inside the workspace so actions/cache can find it.
       R_LIBS_USER: ${{ github.workspace }}/.r-lib
@@ -36,6 +36,14 @@ jobs:
           echo "$R_LIBS_USER" >> "$GITHUB_PATH" >/dev/null 2>&1 || true
           echo "R_LIBS_USER=$R_LIBS_USER" >> "$GITHUB_ENV"
 
+      - name: Set up notebook Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Set up report renderer
+        uses: r-lib/actions/setup-pandoc@v2
+
       # System libraries needed by some Bioconductor/CRAN packages when a P3M
       # binary is unavailable for a given R version and the package compiles
       # from source. Notably SpatialExperiment (a GSVA dependency) compiles from
@@ -49,7 +57,8 @@ jobs:
             libcairo2-dev libpng-dev libxt-dev \
             libglpk-dev libgmp-dev libharfbuzz-dev libfribidi-dev \
             libfontconfig1-dev libfreetype6-dev libtiff5-dev libjpeg-dev \
-            libmagick++-dev librsvg2-dev libhdf5-dev libudunits2-dev libgdal-dev
+            libmagick++-dev librsvg2-dev libhdf5-dev libudunits2-dev libgdal-dev \
+            poppler-utils libzmq3-dev
 
       # Cache the R package library so dependency installs are incremental
       # across runs. Keyed on the install script + R version; a change to
@@ -97,3 +106,20 @@ jobs:
 
       - name: Validate all notebooks and R scripts
         run: Rscript tests/validate_notebooks.R
+
+      - name: Prepare R notebook kernel
+        run: |
+          python -m pip install -r environment/notebook-requirements.txt
+          Rscript -e 'IRkernel::installspec(user = TRUE)'
+
+      - name: Verify General notebook and CLI numerical parity
+        run: python tests/integration_general_workflow.py --project "$RUNNER_TEMP/general-integration"
+
+      - name: Upload General integration evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: general-integration-evidence
+          if-no-files-found: ignore
+          path: ${{ runner.temp }}/general-integration
+          retention-days: 7

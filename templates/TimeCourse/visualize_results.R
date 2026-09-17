@@ -171,6 +171,8 @@ if (isTRUE(DO_TIMEPLOTS)) {
       )
     }
     cat("  -> ", vdir, "\n")
+    tp_summary <- summarize_timepoint_deg(tp_res_list, padj_cutoff = padj_cut,
+      lfc_cutoff = lfc_cut, pvalue_column = "padj", lfc_column = "log2FoldChange_shrunken")
     if (!is.null(tp_summary) && nrow(tp_summary) > 0) {
       plot_timepoint_deg_summary_pdf(
         tp_summary,

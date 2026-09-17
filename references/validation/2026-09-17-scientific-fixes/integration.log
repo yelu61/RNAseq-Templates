@@ -1,0 +1,61 @@
+Loading required namespace: enrichit
+
+Excel export saved: ./1-DEG/DEG_results.xlsx
+  Threshold Comparison UP DOWN Total pvalue_column p_cutoff         lfc_column
+1 zero_only     T_vs_C  0    0     0          padj   1e-100 log2FoldChange_raw
+2 zero_only     C_vs_T  0    0     0          padj   1e-100 log2FoldChange_raw
+  log2fc_cutoff                                   definition
+1            99 padj < 1e-100 & abs(log2FoldChange_raw) > 99
+2            99 padj < 1e-100 & abs(log2FoldChange_raw) > 99
+'select()' returned 1:1 mapping between keys and columns
+Running GSVA...
+========================================
+RNA-seq Analysis Report
+========================================
+
+1. Data Overview
+   - Species: mouse
+   - Samples after optional QC exclusion: 6
+   - Samples manually excluded: None
+   - Groups after optional QC exclusion: C, T
+   - DESeq2 design: ~pair_id + condition
+   - DEG p-value column (run-wide): padj
+   - Default-threshold p-value column: padj
+   - DEG log2FC column: log2FoldChange_raw
+   - GSEA rank column: stat
+   - Secondary scores: configured pairwise test for condition/pair alone; otherwise additive model using the DEG design
+   - Multiple testing: BH across features and requested comparisons within each score table
+   - Low-count filter: count >= 10 in at least 3 samples
+   - Genes after filtering: 1500
+
+2. Differential Expression Default Threshold: zero_only (padj < 1e-100 & |log2FoldChange_raw| > 99)
+   - T_vs_C: 0 DEGs (Up: 0, Down: 0)
+   - C_vs_T: 0 DEGs (Up: 0, Down: 0)
+
+3. Output Files
+   - ./0-Config/analysis_config_used.R
+   - ./1-DEG/ (all-gene, threshold, diagnostics, Excel, Rdata)
+   - ./2-GSEA/ (ORA/GSEA/GSVA/TF results)
+   - ./3-Visualization/GSEA/ (overview, running curves, theme maps)
+   - ./3-Visualization/SingleGene/ (single-gene expression plots)
+   - ./3-Visualization/ (QC, DEG, ORA and other PDF figures)
+
+========================================
+Warning messages:
+1: Using `size` aesthetic for lines was deprecated in ggplot2 3.4.0.
+ℹ Please use `linewidth` instead.
+ℹ The deprecated feature was likely used in the EnhancedVolcano package.
+  Please report the issue to the authors. 
+2: The `size` argument of `element_line()` is deprecated as of ggplot2 3.4.0.
+ℹ Please use the `linewidth` argument instead.
+ℹ The deprecated feature was likely used in the EnhancedVolcano package.
+  Please report the issue to the authors. 
+3: Removed 2 rows containing missing values or values outside the scale range
+(`geom_vline()`). 
+4: Removed 2 rows containing missing values or values outside the scale range
+(`geom_vline()`). 
+PASS: CLI/notebook model and downstream numerical parity; all 36 ORA jobs; paired GSVA; HTML report rendered;
+PASS: zero-result derivative reuses model/GSEA, preserves parent bytes, replaces stale outputs;
+PASS: complete delivery survives relocation, preserves README, links and checksums.
+
+Integration project: /private/tmp/rnaseq-science-fixes-integration-20260917-final

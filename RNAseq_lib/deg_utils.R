@@ -49,6 +49,7 @@ run_deseq2_model <- function(count_data, col_data, design_formula) {
 }
 
 extract_deseq2_results <- function(dds, comparisons, condition_col = "condition", alpha = 0.05, shrink_type = "ashr") {
+  validate_comparisons(comparisons)
   res_list <- list()
   if (length(comparisons) == 0) {
     stop("COMPARISONS is empty.\n",
@@ -379,9 +380,7 @@ build_deg_gene_sets <- function(res_list, pvalue_thresh, log2fc_thresh,
       pvalue_column = pvalue_column, lfc_column = lfc_column
     )
     selected <- genes[[direction]]
-    if (length(selected) > 0) {
-      sets[[comp_name]] <- selected
-    }
+    sets[[comp_name]] <- selected
   }
   sets
 }

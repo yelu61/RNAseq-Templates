@@ -112,6 +112,7 @@ config_objects <- c(
   "MIN_COUNT_PER_SAMPLE_FRAC", "MIN_COUNT", "TUMOR_NORMAL_DESIGN",
   "DEG_LFC_CUTOFF", "DEG_PADJ_CUTOFF",
   "GENES_FOR_SURVIVAL", "CLINICAL_VARS_FOR_KM", "TIME_UNIT",
+  "SURVIVAL_PATIENT_COL", "SURVIVAL_SELECTED_SAMPLES", "SURVIVAL_ADDITIONAL_FOLLOWUP_COLS",
   "OUTDIR", "GENERATE_HTML_REPORT", "REPORT_TITLE", "RUN_ROLE",
   "PARENT_RUN_ID", "RUN_CHANGE_NOTE", "RUN_RETENTION"
 )
@@ -301,8 +302,17 @@ if (!is.null(tpm_raw)) {
 surv_required <- c("barcode", "vital_status", "days_to_death", "days_to_last_follow_up")
 surv_df <- NULL
 if (all(surv_required %in% colnames(clinical))) {
-  surv_df <- prepare_tcga_survival(clinical)
+  surv_df <- prepare_tcga_survival(clinical,
+    patient_col = if (exists("SURVIVAL_PATIENT_COL")) SURVIVAL_PATIENT_COL else NULL,
+    selected_samples = if (exists("SURVIVAL_SELECTED_SAMPLES")) SURVIVAL_SELECTED_SAMPLES else NULL,
+    additional_followup_cols = if (exists("SURVIVAL_ADDITIONAL_FOLLOWUP_COLS")) SURVIVAL_ADDITIONAL_FOLLOWUP_COLS else NULL,
+    exclusions_file = file.path(surv_dir, "survival_exclusions.csv"))
+  write.csv(surv_df, file.path(surv_dir, "survival_analysis_cohort.csv"), row.names = FALSE)
   cat("Survival samples:", nrow(surv_df), " | Events:", sum(surv_df$status), "\n")
+  if (!nrow(surv_df)) {
+    message("No eligible survival patients; see survival_exclusions.csv.")
+    surv_df <- NULL
+  }
 } else {
   message("Survival skipped: clinical table lacks columns ",
           paste(setdiff(surv_required, colnames(clinical)), collapse = ", "))

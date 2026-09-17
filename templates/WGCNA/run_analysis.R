@@ -66,6 +66,7 @@ if (is.na(lib_dir) || !dir.exists(lib_dir)) {
 cat("RNAseq_lib  :", normalizePath(lib_dir), "\n\n")
 source(file.path(lib_dir, "run_utils.R"))
 assert_fresh_run_dir(dirname(OUTDIR), output_dirs = OUTDIR)
+if (!exists("TOM_TYPE")) TOM_TYPE <- if (NETWORK_TYPE == "unsigned") "unsigned" else "signed"
 
 # ---- Load libraries -----------------------------------------------------------
 if (!requireNamespace("WGCNA", quietly = TRUE)) {
@@ -95,7 +96,7 @@ dir.create(CONFIG_DIR, showWarnings = FALSE, recursive = TRUE)
 
 config_objects <- c(
   "EXPR_FILE", "TRAIT_FILE", "GENE_COLUMN", "SAMPLE_COLUMN", "GROUP_COLUMN",
-  "MIN_MAD_QUANTILE", "NETWORK_TYPE", "POWER_VECTOR", "SOFT_POWER",
+  "MIN_MAD_QUANTILE", "NETWORK_TYPE", "TOM_TYPE", "POWER_VECTOR", "SOFT_POWER",
   "MIN_MODULE_SIZE", "MERGE_CUT_HEIGHT", "TARGET_MODULES", "OUTDIR",
   "GENERATE_HTML_REPORT", "REPORT_TITLE", "RUN_ROLE", "PARENT_RUN_ID",
   "RUN_CHANGE_NOTE", "RUN_RETENTION"
@@ -177,7 +178,7 @@ net <- blockwiseModules(
   datExpr,
   power = soft_power,
   networkType = NETWORK_TYPE,
-  TOMType = NETWORK_TYPE,
+  TOMType = TOM_TYPE,
   minModuleSize = MIN_MODULE_SIZE,
   reassignThreshold = 0,
   mergeCutHeight = MERGE_CUT_HEIGHT,
@@ -253,7 +254,7 @@ write.csv(dplyr::bind_rows(c(list(data.frame(gene = character(), module = charac
 # heatmap / hub tables without re-running blockwiseModules.
 save(net, MEs, moduleColors, datExpr, traits, trait_numeric, moduleTraitCor,
      moduleTraitP, moduleTraitN, sft, soft_power, all_modules, hub_list,
-     NETWORK_TYPE, POWER_VECTOR, MIN_MODULE_SIZE, MERGE_CUT_HEIGHT,
+     NETWORK_TYPE, TOM_TYPE, POWER_VECTOR, MIN_MODULE_SIZE, MERGE_CUT_HEIGHT,
      SAMPLE_COLUMN, GROUP_COLUMN,
      file = file.path(OUTDIR, "WGCNA_results.Rdata"))
 

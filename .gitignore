@@ -44,6 +44,13 @@ sessionInfo.txt
 !references/validation/2026-09-07-workflow/source-checksums.tsv
 !references/validation/2026-09-07-workflow/sessionInfo.txt
 
+# Scientific reference and reproducible audit/repair evidence.
+!RNAseq_lib/resources/**
+!references/validation/2026-09-17-scientific-audit/**
+!references/validation/2026-09-17-scientific-fixes/**
+!environment/coverage.csv
+!environment/sessionInfo.txt
+
 # Local/editor files
 .DS_Store
 .Rhistory

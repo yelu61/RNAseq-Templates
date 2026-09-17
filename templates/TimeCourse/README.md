@@ -106,11 +106,17 @@ grouping. These files record provenance, not a restorable environment.
   condition is included additively (`~ condition + time`); otherwise the model
   is `~ time`.
 - `SUBJECT_COL` (optional) selects the fixed-effect blocking design
-  `~ subject + time` when that column exists. This branch does not add a
+  `~ subject + time`. Every explicitly requested design variable must exist
+  and have no missing values; duplicate subject/time records stop for resolution.
+  This branch does not add a
   separate condition term. Confirm the subject column and reported design
   before accepting a repeated-measures analysis. The extracted contrasts are
   time points versus baseline; this is not a general mixed-effects model or a
   treatment-by-time interaction framework.
+- `Timepoint_model_contract.rds`, `Timepoint_model_design.txt`, and
+  `Timepoint_model_samples.csv` record the fitted design and experimental units.
+  `Timepoint_DEG_summary.csv` records the configured p/LFC cutoffs; the summary
+  figure uses those same cutoffs.
 - The shared HTML report (`reports/analysis_report.qmd`) is oriented to the
   General layout, so `GENERATE_HTML_REPORT` defaults to `FALSE` here; the wiring
   is present if you add a time-course-specific report template.

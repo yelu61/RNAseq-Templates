@@ -251,14 +251,16 @@ test_that("counts_to_fpkm computes correct FPKM values", {
   expect_equal(as.numeric(fpkm["A", "S1"]), 100 / 1 / (300 / 1e6))
 })
 
-test_that("extract_gene_lengths computes lengths from start/end", {
+test_that("extract_gene_lengths requires explicit opt-in for continuous intervals", {
   annot <- data.frame(
     gene_id = c("A", "B"),
     gene_start = c(1, 1001),
     gene_end = c(1000, 3000),
     stringsAsFactors = FALSE
   )
-  lengths <- extract_gene_lengths(annot, id_col = "gene_id")
+  expect_error(extract_gene_lengths(annot, id_col = "gene_id"), "Genomic start/end")
+  expect_error(extract_gene_lengths(annot, length_col = "missing", allow_interval_length = TRUE), "Declared length_col")
+  lengths <- extract_gene_lengths(annot, id_col = "gene_id", allow_interval_length = TRUE)
   expect_equal(lengths, c(A = 1, B = 2))
 })
 

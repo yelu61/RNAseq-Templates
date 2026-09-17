@@ -1,0 +1,57 @@
+options(stringsAsFactors=FALSE)
+root <- '/Users/luye/Library/Mobile Documents/com~apple~CloudDocs/Projects/RNAseq-Templates'
+source(file.path(root,'RNAseq_lib/io_utils.R'))
+source(file.path(root,'RNAseq_lib/limma_voom_utils.R'))
+source(file.path(root,'RNAseq_lib/deg_utils.R'))
+set.seed(173)
+SAMPLE_NAMES <- paste0('S',1:8)
+truth <- setNames(rep(c('Control','Treatment'),each=4), SAMPLE_NAMES)
+GROUPS <- truth[8:1]
+GROUP_LEVELS <- c('Control','Treatment')
+COMPARISONS <- list(c('Treatment_vs_Control','Treatment','Control'))
+validate_sample_design(SAMPLE_NAMES,GROUPS,GROUP_LEVELS,COMPARISONS,SAMPLE_NAMES)
+E <- matrix(rnorm(1000*8,8,.15),1000,8,dimnames=list(paste0('g',1:1000),SAMPLE_NAMES))
+E[1:50,5:8] <- E[1:50,5:8]+3
+wrong <- run_limma_contrasts(E, make_group_design(factor(GROUPS,levels=GROUP_LEVELS)), COMPARISONS)[[1]]
+right <- run_limma_contrasts(E, make_group_design(factor(align_to_sample_order(GROUPS,SAMPLE_NAMES),levels=GROUP_LEVELS)), COMPARISONS)[[1]]
+cat('A. Named vector alignment:\n')
+print(data.frame(sample=SAMPLE_NAMES,true=truth,as_used=unname(GROUPS),aligned=align_to_sample_order(GROUPS,SAMPLE_NAMES)))
+x <- merge(wrong[,c('gene_name','log2FoldChange','padj')],right[,c('gene_name','log2FoldChange','padj')],by='gene_name',suffixes=c('_runner','_correct'))
+print(x[x$gene_name=='g1',])
+cat('target50 reversed:',sum(sign(x$log2FoldChange_runner[x$gene_name %in% paste0('g',1:50)]) == -sign(x$log2FoldChange_correct[x$gene_name %in% paste0('g',1:50)])), '\n')
+cat('A2. Actual count -> edgeR/TMM -> voom -> lmFit path:\n')
+set.seed(176)
+ct_named <- matrix(rnbinom(1000*8,mu=100,size=50),1000,8,dimnames=list(paste0('g',1:1000),SAMPLE_NAMES))
+ct_named[1:50,5:8] <- matrix(rnbinom(50*4,mu=800,size=50),50,4)
+wrong_design <- make_group_design(factor(GROUPS,levels=GROUP_LEVELS))
+correct_group <- factor(align_to_sample_order(GROUPS,SAMPLE_NAMES),levels=GROUP_LEVELS)
+correct_design <- make_group_design(correct_group)
+dg_named <- prepare_dge_for_voom(ct_named,group=factor(GROUPS,levels=GROUP_LEVELS))
+wct <- run_limma_contrasts(run_voom(dg_named,wrong_design),wrong_design,COMPARISONS)[[1]]
+rct <- run_limma_contrasts(run_voom(dg_named,correct_design),correct_design,COMPARISONS)[[1]]
+print(merge(wct[wct$gene_name=='g1',c('gene_name','log2FoldChange','padj')],rct[rct$gene_name=='g1',c('gene_name','log2FoldChange','padj')],by='gene_name',suffixes=c('_runner','_correct')))
+cat('\nB. write_limma_results does not use configured thresholds:\n')
+example <- list(T_vs_C=data.frame(gene_name=c('loose1','loose2','strict'),log2FoldChange=c(.7,-.8,2),padj=c(.04,.02,.001),pvalue=c(.001,.001,.00001)))
+written <- write_limma_results(example,outdir='/tmp/rnaseq-audit-20260917-deg/summary-output')
+intended <- summarize_limma_deg(example,padj_cutoff=.01,lfc_cutoff=1)
+print(written);print(intended)
+cat('\nC. Same group comparator silently tests negative group mean:\n')
+self <- run_limma_contrasts(E, make_group_design(truth),list(c('Control_vs_Control','Control','Control')))[[1]]
+print(self[1,c('gene_name','log2FoldChange','pvalue','padj')])
+cat('self contrast padj<.05:',sum(self$padj<.05),'out of',nrow(self),'genes\n')
+cat('\nD. ORA wrong background effect (actual filtering + exact hypergeometric):\n')
+counts <- matrix(100,1000,8,dimnames=list(paste0('g',1:1000),SAMPLE_NAMES))
+counts[101:1000,] <- 0
+retained <- prepare_dge_for_voom(counts,group=truth,min_sample_frac=.5)
+cat('runner background:',nrow(counts),'eligible tested background:',nrow(retained),'\n')
+# Pathway contains 10 of the 100 eligible genes; query contains 20 genes incl 4 pathway members.
+cat('P_wrong_bg1000=',phyper(4-1,10,1000-10,20,lower.tail=FALSE),'\n')
+cat('P_correct_bg100=',phyper(4-1,10,100-10,20,lower.tail=FALSE),'\n')
+cat('\nE. Sample-fraction filter removes small-group specific genes:\n')
+ct <- matrix(100,1000,8,dimnames=list(paste0('h',1:1000),SAMPLE_NAMES))
+ct[1,] <- c(100,100,rep(0,6))
+g <- factor(c('Small','Small',rep('Large',6)))
+with_frac <- prepare_dge_for_voom(ct,g,min_sample_frac=.5)
+without_frac <- prepare_dge_for_voom(ct,g,min_sample_frac=0)
+cat('small-specific h1 retained default:', 'h1' %in% rownames(with_frac), 'edgeR alone:', 'h1' %in% rownames(without_frac),'\n')
+cat('\nSession:\n'); print(sessionInfo())

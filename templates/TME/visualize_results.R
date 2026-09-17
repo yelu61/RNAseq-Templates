@@ -69,6 +69,10 @@ if (!file.exists(RESULTS_RDATA)) stop("Not found: ", RESULTS_RDATA, " — run ru
 load(RESULTS_RDATA)  # expr_tme, iobr_results, tme_combined, estimate_scores, native_cibersort,
                      # ssgsea_scores, gs, meta, group_df_for_plot, group_colors,
                      # SAMPLE_COLUMN, GROUP_COLUMN, GROUP_LEVELS, SPECIES, RUN_* flags
+if (!exists("tme_statistics")) {
+  message("Legacy results have no saved TME statistics; derivative figures will compute and save a new global BH test family.")
+  tme_statistics <- list()
+}
 
 dir.create(OUTDIR, showWarnings = FALSE, recursive = TRUE)
 cat("Loaded results. IOBR methods:", paste(names(iobr_results), collapse = ", "), "\n")
@@ -94,7 +98,8 @@ if (isTRUE(DO_TME_BARPLOT)) {
     plot_tme_boxplot_pdf(method_long, group_col = GROUP_COLUMN, value_col = "fraction",
       filename = file.path(OUTDIR, paste0("IOBR_", method_label, "_boxplot.pdf")),
       title = paste(method_label, "Cell Fractions by Group"),
-      width = box_size["width"], height = box_size["height"], group_colors = group_colors)
+      width = box_size["width"], height = box_size["height"], group_colors = group_colors,
+      stat_table = tme_statistics[[paste0("iobr_", BARPLOT_METHOD)]])
     cat("  -> ", OUTDIR, "\n")
   }
 }
@@ -132,7 +137,8 @@ if (isTRUE(DO_ESTIMATE)) {
     } else {
       plot_estimate_boxplot_pdf(est_long, group_col = GROUP_COLUMN,
         filename = file.path(OUTDIR, "ESTIMATE_scores_boxplot.pdf"),
-        title = "ESTIMATE Scores by Group", group_colors = group_colors)
+        title = "ESTIMATE Scores by Group", group_colors = group_colors,
+        stat_table = if ("estimate" %in% names(iobr_results)) tme_statistics$iobr_estimate else NULL)
       cat("  -> ", file.path(OUTDIR, "ESTIMATE_scores_boxplot.pdf"), "\n")
     }
   }

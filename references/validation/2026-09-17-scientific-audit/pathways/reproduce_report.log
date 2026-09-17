@@ -1,0 +1,5 @@
+ORA_REPORT_WRONG_COMPARISON
+  Ontology Direction                      Term Count  padj
+2       GO        Up Different comparison only     9 0.001
+1       GO        Up  Intended comparison only     6 0.020
+GSEA_REPORT_CONTRASTS_QUALITY_CORRECTLY_EXCLUDED: A_vs_C 

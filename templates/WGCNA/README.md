@@ -88,6 +88,10 @@ run_manifest.csv                  inputs/config/code signatures + lifecycle
 
 - `MIN_MAD_QUANTILE`: keep genes with MAD ≥ this quantile (top variable genes).
 - `NETWORK_TYPE`: `"signed"` (recommended), `"unsigned"`, or `"signed hybrid"`.
+- `TOM_TYPE`: a separate topological-overlap setting (default `"signed"`).
+  `"signed hybrid"` is valid for the network but is not a valid TOM type.
+  Legacy configs without this setting use `"unsigned"` for unsigned networks
+  and `"signed"` otherwise; the resolved value is saved in the config snapshot.
 - `SOFT_POWER`: soft-threshold override. `NULL` = auto-pick via
   `pickSoftThreshold` (falls back to the power with max scale-free R² when no
   automatic estimate is returned). Set an integer to force a power.

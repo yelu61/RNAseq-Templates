@@ -1,12 +1,11 @@
 # limma-voom differential expression helpers for bulk RNA-seq templates.
 
-# Build a DGEList, filter low counts, and normalize. The explicit raw-count
-# fraction is additional to edgeR's group-aware CPM/total-count filter; set it
-# to zero to use edgeR filtering alone (the behavior before this option worked).
+# Build a DGEList with design/group-aware CPM filtering and normalization.
+# A nonzero raw-count fraction adds an explicit total-sample requirement.
 prepare_dge_for_voom <- function(counts, group = NULL,
                                   min_counts_per_sample = 10,
-                                  min_sample_frac = 0.5,
-                                  normalize_method = "TMM") {
+                                  min_sample_frac = 0,
+                                  normalize_method = "TMM", design = NULL) {
   if (!requireNamespace("edgeR", quietly = TRUE)) {
     stop("Package 'edgeR' is required for limma-voom workflow.")
   }
@@ -22,7 +21,7 @@ prepare_dge_for_voom <- function(counts, group = NULL,
   mode(counts) <- "numeric"
 
   dge <- edgeR::DGEList(counts = counts, group = group)
-  keep <- edgeR::filterByExpr(dge, min.count = min_counts_per_sample)
+  keep <- edgeR::filterByExpr(dge, design = design, min.count = min_counts_per_sample)
   min_samples <- ceiling(min_sample_frac * ncol(counts))
   keep <- keep & rowSums(counts >= min_counts_per_sample) >= min_samples
   if (!any(keep)) stop("No genes remain after edgeR and sample-fraction filtering.")
@@ -72,6 +71,10 @@ remove_batch_effect_voom <- function(v, batch = NULL, batch2 = NULL, covariates 
 run_limma_contrasts <- function(v, design, comparisons) {
   if (!requireNamespace("limma", quietly = TRUE)) {
     stop("Package 'limma' is required.")
+  }
+  validate_comparisons(comparisons)
+  if (anyDuplicated(colnames(design)) || qr(design)$rank < ncol(design)) {
+    stop("The design matrix must have unique columns and be full rank.")
   }
   fit <- limma::lmFit(v, design)
   res_list <- list()
@@ -129,6 +132,44 @@ make_group_design <- function(group, batch = NULL) {
   design
 }
 
+# Additive sample-level designs with explicit group coefficients for contrasts.
+# Interactions require a richer estimand/contrast interface and are not accepted.
+make_limma_design <- function(sample_data, design_formula = NULL) {
+  if (!"condition" %in% names(sample_data)) stop("Sample metadata requires condition.")
+  if (!is.factor(sample_data$condition)) sample_data$condition <- factor(sample_data$condition)
+  if (nlevels(sample_data$condition) < 2L) stop("condition requires at least two observed groups.")
+  if (is.null(design_formula)) {
+    covariates <- intersect(c("batch", "pair_id"), names(sample_data))
+  } else {
+    if (!inherits(design_formula, "formula") || length(design_formula) != 2L) stop("DESIGN_FORMULA must be a one-sided formula.")
+    labels <- attr(stats::terms(design_formula), "term.labels")
+    if (!"condition" %in% labels || any(!labels %in% names(sample_data))) {
+      stop("DESIGN_FORMULA must contain condition and only additive metadata columns; interactions and transformations are unsupported.")
+    }
+    covariates <- setdiff(labels, "condition")
+    omitted <- setdiff(intersect(c("batch", "pair_id"), names(sample_data)), labels)
+    if (length(omitted)) warning("DESIGN_FORMULA omits metadata covariate(s): ", paste(omitted, collapse = ", "))
+  }
+  variables <- c("condition", covariates)
+  if (anyNA(sample_data[, variables, drop = FALSE])) stop("Design metadata contains missing values.")
+  for (name in covariates) {
+    if (name %in% c("batch", "pair_id") || is.character(sample_data[[name]])) {
+      sample_data[[name]] <- factor(sample_data[[name]])
+    }
+    if (length(unique(sample_data[[name]])) < 2L) stop("Design covariate has fewer than two distinct values: ", name)
+  }
+  formula <- stats::reformulate(variables, intercept = FALSE)
+  design <- validate_additive_design(formula, sample_data)
+  condition_columns <- which(attr(design, "assign") == 1L)
+  colnames(design)[condition_columns] <- levels(sample_data$condition)
+  if (anyDuplicated(colnames(design)) || qr(design)$rank < ncol(design)) {
+    stop("The additive design matrix is not full rank or has duplicate coefficient names; check confounding.")
+  }
+  if (nrow(design) <= ncol(design)) stop("The design has no residual degrees of freedom.")
+  attr(design, "analysis_formula") <- formula
+  design
+}
+
 # Summarize DEG counts from limma result list.
 summarize_limma_deg <- function(res_list, padj_cutoff = 0.05, lfc_cutoff = 0.5,
                                    pvalue_column = "padj", lfc_column = "log2FoldChange") {
@@ -142,14 +183,18 @@ summarize_limma_deg <- function(res_list, padj_cutoff = 0.05, lfc_cutoff = 0.5,
 }
 
 # Write limma result tables and a summary.
-write_limma_results <- function(res_list, outdir = "1-DEG") {
+write_limma_results <- function(res_list, outdir = "1-DEG", padj_cutoff = 0.05,
+                                lfc_cutoff = 0.5) {
   dir.create(outdir, showWarnings = FALSE, recursive = TRUE)
   for (comp_name in names(res_list)) {
     utils::write.csv(res_list[[comp_name]],
                      file.path(outdir, paste0("limma_voom_DEG_", comp_name, ".csv")),
                      row.names = FALSE)
   }
-  summary_df <- summarize_limma_deg(res_list)
+  summary_df <- summarize_limma_deg(res_list, padj_cutoff = padj_cutoff, lfc_cutoff = lfc_cutoff)
+  summary_df$pvalue_column <- "padj"
+  summary_df$p_cutoff <- padj_cutoff
+  summary_df$log2fc_cutoff <- lfc_cutoff
   utils::write.csv(summary_df, file.path(outdir, "limma_voom_DEG_summary.csv"), row.names = FALSE)
   invisible(summary_df)
 }

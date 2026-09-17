@@ -47,7 +47,34 @@ test_that("make_report_citers reads DEG/gene/GSEA/ORA values from a run layout",
   expect_equal(h$sv("standard", "MISSING"), "NA")
   expect_true(is.na(h$deg_val("NoGene", "A_vs_B")))
   expect_equal(h$gnes("nomatch", "A_vs_B"), "NA")
-  expect_equal(h$ora_terms("A_vs_B", "DOWN", "GO"), "（无显著条目）")
+  expect_equal(h$ora_terms("A_vs_B", "DOWN", "GO"), "（ORA 结果文件缺失）")
+})
+
+test_that("ORA citations preserve disabled, inapplicable, failed, missing and successful empty states", {
+  run <- tempfile("ora-citation-")
+  dir.create(file.path(run, "2-GSEA", "standard"), recursive = TRUE)
+  on.exit(unlink(run, recursive = TRUE), add = TRUE)
+  jobs <- data.frame(threshold = "standard", comparison = c("off", "small", "bad", "empty", "done"),
+    database = "GO", direction = "up", status = c("disabled", "not_applicable", "failed", "empty", "completed"),
+    reason = c("", "Only 2 mapped genes", "Backend unavailable", "No terms", ""))
+  write.csv(jobs, file.path(run, "2-GSEA", "ORA_job_status.csv"), row.names = FALSE)
+  h <- make_report_citers(run)
+  expect_match(h$ora_terms("off", "UP", "GO"), "配置关闭")
+  expect_match(h$ora_terms("small", "UP", "GO"), "不适用：Only 2 mapped genes")
+  expect_match(h$ora_terms("bad", "UP", "GO"), "分析失败：Backend unavailable")
+  expect_match(h$ora_terms("missing", "UP", "GO"), "任务状态缺失")
+  expect_match(h$ora_terms("done", "UP", "GO"), "结果文件缺失")
+  empty_path <- file.path(run, "2-GSEA", "standard", "GO_ORA_UP_empty.csv")
+  write.csv(data.frame(Description = character(), p.adjust = numeric()), empty_path, row.names = FALSE)
+  expect_identical(h$ora_terms("empty", "UP", "GO"), "（无显著条目）")
+  write.csv(data.frame(Description = "term", p.adjust = 0.01), empty_path, row.names = FALSE)
+  expect_error(h$ora_terms("empty", "UP", "GO"), "contradicts")
+  jobs <- rbind(jobs, jobs[1, ])
+  write.csv(jobs, file.path(run, "2-GSEA", "ORA_job_status.csv"), row.names = FALSE)
+  expect_error(h$ora_terms("off", "UP", "GO"), "ambiguous")
+  unlink(file.path(run, "2-GSEA", "ORA_job_status.csv"))
+  write.csv(data.frame(Description = character(), p.adjust = numeric()), empty_path, row.names = FALSE)
+  expect_match(h$ora_terms("empty", "UP", "GO"), "状态未确认")
 })
 
 test_that("validate_narrative_report passes a good report and fails broken ones", {

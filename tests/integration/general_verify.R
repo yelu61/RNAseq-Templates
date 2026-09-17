@@ -14,6 +14,15 @@ for (comparison in names(a$data$gsea_results)) for (db in c('go','kegg')) {
   stopifnot(isTRUE(all.equal(as.data.frame(a$data$gsea_results[[comparison]][[db]]),
                             as.data.frame(b$data$gsea_results[[comparison]][[db]]))))
 }
+stopifnot(file.exists(file.path(parent,'RNAseq_report.html')),
+          file.exists(file.path(notebook,'RNAseq_report.html')),
+          file.info(file.path(parent,'RNAseq_report.html'))$size > 10000)
+# Both entrypoints consume a shuffled source table and freeze the actual model.
+stopifnot(identical(rownames(a$data$colData),colnames(a$data$countData)),
+          identical(as.character(a$data$colData$pair_id),rep(paste0('P',1:3),2)))
+weights <- read.csv(file.path(parent,'0-Config/contrast_weights.csv'))
+stopifnot(weights$weight[weights$comparison=='T_vs_C' & weights$coefficient=='conditionT']==1,
+          weights$weight[weights$comparison=='C_vs_T' & weights$coefficient=='conditionT']==-1)
 manifest <- read.csv(file.path(parent,'run_manifest.csv'))
 manifest_nb <- read.csv(file.path(notebook,'run_manifest.csv'))
 stopifnot(manifest$inputs_complete, manifest$analysis_signature==manifest_nb$analysis_signature,
@@ -68,6 +77,6 @@ links <- regmatches(html,gregexpr('href="[^"]+"',html))[[1]]
 links <- sub('^href="','',sub('"$','',links))
 links <- links[!startsWith(links,'#')]
 stopifnot(all(file.exists(file.path(moveto,utils::URLdecode(links)))))
-cat('PASS: CLI/notebook model and downstream numerical parity; all 36 ORA jobs; paired GSVA;\n')
+cat('PASS: CLI/notebook model and downstream numerical parity; all 36 ORA jobs; paired GSVA; HTML report rendered;\n')
 cat('PASS: zero-result derivative reuses model/GSEA, preserves parent bytes, replaces stale outputs;\n')
 cat('PASS: complete delivery survives relocation, preserves README, links and checksums.\n')

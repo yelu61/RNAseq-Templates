@@ -160,11 +160,42 @@ test_that("report review scaffold is durable and publish sign-off is strict", {
   review$reviewed_at <- "2026-08-21"
   write.csv(review, path, row.names = FALSE)
   expect_true(validate_report_review(path, require_signoff = TRUE))
+  expect_error(validate_report_review(review[0, ], require_signoff = TRUE), "missing required items")
+  expect_error(validate_report_review(review[-1, ], require_signoff = TRUE), "design_unit")
+  expect_error(validate_report_review(review[-1, ], require_signoff = FALSE), "design_unit")
 
   original <- readLines(path, warn = FALSE)
   scaffold_report_review(root)
   expect_identical(readLines(path, warn = FALSE), original)
   unlink(root, recursive = TRUE)
+})
+
+test_that("ORA report term lookup uses exact comparison sources with provenance", {
+  root <- tempfile("ora-report-")
+  dir.create(file.path(root, "primary"), recursive = TRUE)
+  on.exit(unlink(root, recursive = TRUE), add = TRUE)
+  intended <- data.frame(Description = "correct comparison", p.adjust = 0.02, Count = 5)
+  other <- data.frame(Description = "other comparison", p.adjust = 0.001, Count = 9)
+  write.csv(intended, file.path(root, "primary", "GO_ORA_UP_A_vs_C.csv"), row.names = FALSE)
+  write.csv(other, file.path(root, "primary", "GO_ORA_UP_B_A_vs_C.csv"), row.names = FALSE)
+  # Also prove that regex metacharacters in legitimate comparison names are literal.
+  write.csv(other, file.path(root, "primary", "GO_ORA_UP_Ax_vs_C.csv"), row.names = FALSE)
+  got <- ora_report_terms(root, "A_vs_C", "primary")
+  expect_equal(got$Term, "correct comparison")
+  expect_equal(got$Comparison, "A_vs_C")
+  expect_equal(got$SourceFile, "primary/GO_ORA_UP_A_vs_C.csv")
+  expect_null(ora_report_terms(root, "A._vs_C", "primary"))
+  # Exercise the actual wrapper shipped in both report engines.
+  repo <- normalizePath(file.path(testthat::test_path(), "..", ".."), mustWork = TRUE)
+  for (template in c("analysis_report.qmd", "analysis_report.Rmd")) {
+    lines <- readLines(file.path(repo, "reports", template), warn = FALSE)
+    start <- grep("^ora_top_terms <- function", lines)
+    end <- start + which(lines[(start + 1L):length(lines)] == "}")[1L]
+    e <- new.env(parent = environment())
+    e$gsea_dir <- root; e$primary_threshold <- function() "primary"
+    eval(parse(text = lines[start:end]), envir = e)
+    expect_equal(e$ora_top_terms("A_vs_C")$Term, "correct comparison")
+  }
 })
 
 test_that("analysis report validation separates draft rendering from publication", {

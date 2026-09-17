@@ -129,6 +129,7 @@ test_that("General TME rereads all features and honors the final sample selectio
     TME_GENE_ID_COLUMN = "gene_id", TME_GENE_LENGTH_COLUMN = "Length", TME_GENE_LENGTH_UNIT = "bp",
     TME_GENE_START_COL = "gene_start", TME_GENE_END_COL = "gene_end", TME_ORTHOLOG_CACHE = NULL,
     RUN_TME_ESTIMATE = FALSE, RUN_TME_IOBR = FALSE, RUN_TME_SSGSEA = FALSE,
+    record_general_job = function(...) invisible(NULL),
     countData = matrix(c(10L, 30L), 1, dimnames = list("ACTB", c("S1", "S3"))),
     colData = data.frame(condition = c("Control", "Treatment"), row.names = c("S1", "S3"))),
     parent = environment())

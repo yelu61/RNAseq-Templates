@@ -1,0 +1,7 @@
+Configuration loaded: 9 samples, 3 comparisons, default threshold = standard ( padj )
+EARLY REPORT PERMITTED: ORA present at report render: FALSE 
+FINAL STAGE: completed 
+REPORT AFTER ORA: ORA present at report render: FALSE 
+ORA FILE NOW EXISTS: TRUE 
+INPUT HASH DIFFERS DURING COMPLETED LIVE WORKFLOW: TRUE 
+RELOAD CHECK STILL REJECTS CHANGE: TRUE 

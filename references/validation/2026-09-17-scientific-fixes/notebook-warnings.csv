@@ -1,0 +1,42 @@
+count,warning
+32,"Warning message:
+“showCategory (8) is larger than available items (1). Using 1”
+"
+24,"Warning message in max(idx1, idx2):
+“no non-missing arguments to max; returning -Inf”
+"
+16,"Warning message:
+“showCategory (8) is larger than available items (2). Using 2”
+"
+12,"Warning message in calculate_qvalue(ora_res$pvalue):
+“qvalue::qvalue() failed, returning NA for qvalue. Error: missing values and NaN's not allowed if 'na.rm' is FALSE”
+"
+8,"Warning message in grDevices::dev.off():
+“Killing locked device”
+"
+4,"Warning message in gsea(geneList = geneList, gene_sets = geneSets, weight = weight, :
+“For some pathways, in reality P-values are less than 1e-10. You can set the eps argument to zero for better estimation.”
+"
+2,"Warning message:
+“Removed 2 rows containing missing values or values outside the scale range
+(`geom_vline()`).”
+"
+1,"Warning message:
+“Using `size` aesthetic for lines was deprecated in ggplot2 3.4.0.
+ℹ Please use `linewidth` instead.
+ℹ The deprecated feature was likely used in the EnhancedVolcano package.
+  Please report the issue to the authors.”
+"
+1,"Warning message:
+“The `size` argument of `element_line()` is deprecated as of ggplot2 3.4.0.
+ℹ Please use the `linewidth` argument instead.
+ℹ The deprecated feature was likely used in the EnhancedVolcano package.
+  Please report the issue to the authors.”
+"
+1,"Warning message:
+“`aes_string()` was deprecated in ggplot2 3.0.0.
+ℹ Please use tidy evaluation idioms with `aes()`.
+ℹ See also `vignette(""ggplot2-in-packages"")` for more information.
+ℹ The deprecated feature was likely used in the UpSetR package.
+  Please report the issue at <https://github.com/hms-dbmi/UpSetR/issues>.”
+"

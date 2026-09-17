@@ -890,7 +890,10 @@ pairwise_effect_table <- function(data, value_col, group_col, comparisons = NULL
       stat_tbl$label <- format_p_stars(stat_tbl[[p_col]])
     } else if (!"label" %in% colnames(stat_tbl)) {
       delta_text <- if ("delta" %in% colnames(stat_tbl)) {
-        paste0("\nDelta=", sprintf("%.2f", stat_tbl$delta))
+        prefix <- if ("effect_type" %in% names(stat_tbl)) {
+          ifelse(grepl("adjusted", stat_tbl$effect_type, ignore.case = TRUE), "Adjusted delta", "Delta")
+        } else "Delta"
+        paste0("\n", prefix, " (", stat_tbl$group2, "-", stat_tbl$group1, ")=", sprintf("%.2f", stat_tbl$delta))
       } else ""
       stat_tbl$label <- paste0("p.adj=", format_p_for_label(stat_tbl[[p_col]]), delta_text)
     }
@@ -906,7 +909,9 @@ pairwise_effect_table <- function(data, value_col, group_col, comparisons = NULL
       value_range <- range(plot_values)
       value_span <- diff(value_range)
       if (!is.finite(value_span) || value_span == 0) value_span <- max(abs(value_range)) * 0.1 + 1
-      stat_tbl$y.position[stat_idx] <- max(value_range) + value_span * (0.12 + 0.12 * (seq_along(stat_idx) - 1))
+      # Multi-line effect labels need more space than one-line P annotations.
+      step <- if (any(grepl("\n", stat_tbl$label[stat_idx], fixed = TRUE))) 0.28 else 0.16
+      stat_tbl$y.position[stat_idx] <- max(value_range) + value_span * step * seq_along(stat_idx)
     }
   }
   stat_tbl
@@ -1030,14 +1035,17 @@ plot_group_bar_sem_pdf <- function(data, value_col, group_col, filename,
                                    p_adjust_method = "BH",
                                    title = NULL, ylab = NULL, group_colors = NULL,
                                    show_ns = FALSE, width = 5.5, height = 6,
-                                   y_from_zero = TRUE, pair_col = NULL) {
+                                   y_from_zero = TRUE, pair_col = NULL, stat_table = NULL) {
   plot_data <- data[!is.na(data[[value_col]]) & !is.na(data[[group_col]]), , drop = FALSE]
   plot_data[[group_col]] <- factor(plot_data[[group_col]], levels = levels(factor(data[[group_col]])))
   if (is.null(comparisons)) {
     comparisons <- utils::combn(levels(plot_data[[group_col]]), 2, simplify = FALSE)
   }
 
-  if (!is.null(pair_col)) {
+  if (!is.null(stat_table)) {
+    stat_tbl <- .prepare_plot_stat_table(stat_table, plot_data, value_col)
+    stat_tbl$p.adj.format <- paste0("p.adj=", format_p_for_label(stat_tbl$p.adj))
+  } else if (!is.null(pair_col)) {
     # ggpubr::compare_means cannot do paired tests; use the paired-aware table
     # so paired designs are not silently degraded to unpaired ones.
     stat_tbl <- pairwise_effect_table(

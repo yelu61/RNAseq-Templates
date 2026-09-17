@@ -25,6 +25,12 @@ BIOTYPE_COL    <- "gene_biotype"   # biotype column (set NULL to skip filtering)
 BIOTYPE_FILTER <- "protein_coding" # biotype to keep
 COUNT_COLS     <- NULL             # NULL = auto-detect; or e.g. c(2:10)
 
+# Optional authoritative CSV/TSV: sample IDs must match raw count columns exactly.
+# Required: sample, condition; optional: batch, pair_id, numeric covariates.
+# With a table, SAMPLE_NAMES/GROUPS/BATCH_VECTOR/PAIR_ID below are replaced by it.
+SAMPLE_METADATA_FILE <- NULL
+SAMPLE_ID_COLUMN <- "sample"
+
 # ---- 1.3 Experimental Design -------------------------------------------------
 # Per-sample vectors below are matched to count columns POSITIONALLY: element i
 # belongs to the i-th count column. Keep them in the same order as your count
@@ -82,7 +88,8 @@ THRESHOLD_GRID <- data.frame(
 DEFAULT_THRESHOLD <- "standard"             # must be one of THRESHOLD_GRID$name
 
 MIN_COUNT      <- 10                        # keep genes with count >= this in enough samples
-DESIGN_FORMULA <- ~ condition               # edit to ~ batch + condition if applicable
+DESIGN_FORMULA <- ~ condition               # additive metadata columns, e.g. ~ age + batch + condition
+# Interactions/transformed terms need an explicit contrast workflow and are rejected.
 PAIRWISE_TEST_METHOD <- "t.test"            # GSVA / single-gene plots only
 PAIRWISE_P_ADJUST_METHOD <- "BH"            # use "none" only for exploratory checks
 
@@ -100,7 +107,7 @@ KEY_GENES <- c("Tnf", "Il1b", "Il6", "Cxcl10", "Nos2", "Ptgs2", "Mrc1", "Arg1", 
 
 # ---- 1.9 Advanced analysis switches -------------------------------------------
 TF_P_CUTOFF           <- 0.05    # TF activity has its own fixed testing threshold
-TF_LFC_CUTOFF         <- 1.0     # independent of DEG threshold tiers
+TF_ACTIVITY_DIFF_CUTOFF <- 1.0     # independent of DEG threshold tiers
 RUN_TF_ANALYSIS        <- FALSE   # TF activity (requires dorothea + viper)
 RUN_ORA               <- TRUE
 RUN_GSEA              <- TRUE
@@ -119,9 +126,10 @@ COMPARECLUSTER_ONTOLOGY <- "BP"   # "BP", "MF", "CC", or "ALL"
 # Set RUN_TME <- FALSE to skip the whole block.
 RUN_TME          <- FALSE
 TME_GENE_ID_COLUMN <- NULL        # NULL: prefer gene_id/Geneid, otherwise GENE_NAME_COL; IDs must be unique
-TME_GENE_LENGTH_COLUMN <- NULL    # column holding gene length; NULL = use start/end below
+TME_GENE_LENGTH_COLUMN <- "Length" # counting-compatible exonic/effective length; required for counts
 TME_GENE_LENGTH_UNIT   <- "bp"    # "bp" or "kb" (only when TME_GENE_LENGTH_COLUMN is set)
-TME_GENE_START_COL     <- "gene_start"  # used when TME_GENE_LENGTH_COLUMN is NULL
+TME_ALLOW_INTERVAL_LENGTH <- FALSE # opt in only if counts quantify whole intervals
+TME_GENE_START_COL     <- "gene_start"  # only used by the explicit interval mode
 TME_GENE_END_COL       <- "gene_end"
 RUN_TME_ESTIMATE <- TRUE          # native ESTIMATE immune/stromal scores
 RUN_TME_IOBR     <- TRUE          # IOBR multi-algorithm deconvolution

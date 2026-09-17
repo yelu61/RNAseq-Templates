@@ -143,7 +143,7 @@ for (d in c(CONFIG_DIR, TME_DIR)) {
 
 config_objects <- c(
   "INPUT_MODE", "RAW_COUNTS_FILE", "RAW_COUNTS_FORMAT", "EXPR_FILE", "EXPR_UNIT",
-  "META_FILE", "GENE_COLUMN", "GENE_LENGTH_COLUMN", "GENE_LENGTH_UNIT",
+  "META_FILE", "GENE_COLUMN", "GENE_LENGTH_COLUMN", "GENE_LENGTH_UNIT", "ALLOW_INTERVAL_LENGTH",
   "GENE_START_COL", "GENE_END_COL", "SAMPLE_COLUMN", "GROUP_COLUMN", "GROUP_LEVELS",
   "SPECIES", "GROUP_COLORS", "RUN_ESTIMATE", "RUN_IOBR", "IOBR_METHODS", "IOBR_PERM",
   "IOBR_ARRAYS", "RUN_CIBERSORT", "CIBERSORT_SCRIPT", "CIBERSORT_SIGNATURE",
@@ -193,7 +193,8 @@ if (INPUT_MODE == "raw_counts") {
     raw_annot, gene_column = GENE_COLUMN, count_columns = count_col_names,
     length_column = GENE_LENGTH_COLUMN,
     start_column = GENE_START_COL, end_column = GENE_END_COL,
-    length_unit = GENE_LENGTH_UNIT
+    length_unit = GENE_LENGTH_UNIT,
+    allow_interval_length = exists("ALLOW_INTERVAL_LENGTH") && isTRUE(ALLOW_INTERVAL_LENGTH)
   )
 
   # Subset to common samples
@@ -251,6 +252,7 @@ if (is.null(GROUP_COLORS) || !all(GROUP_LEVELS %in% names(GROUP_COLORS))) {
 
 # Define plotting metadata before any method uses it.
 group_df_for_plot <- meta[, c(SAMPLE_COLUMN, GROUP_COLUMN), drop = FALSE]
+tme_statistics <- list()
 
 # =============================================================================
 # 4. ESTIMATE score (native implementation)
@@ -325,6 +327,8 @@ if (isTRUE(RUN_CIBERSORT)) {
                                        group_df = group_df_for_plot,
                                        sample_col = SAMPLE_COLUMN, group_col = GROUP_COLUMN)
   native_cib_long <- native_cib_long |> dplyr::filter(!grepl("P-value|Correlation|RMSE", .data$cell_type))
+  tme_statistics$native_cibersort <- build_tme_statistics(native_cib_long, "fraction", GROUP_COLUMN,
+    outfile = file.path(TME_DIR, "CIBERSORT_native_statistics.csv"))
 
   cib_bar_size <- calc_tme_barplot_size(n_samples = length(unique(native_cib_long[[SAMPLE_COLUMN]])),
                                         n_celltypes = length(unique(native_cib_long$cell_type)))
@@ -338,14 +342,14 @@ if (isTRUE(RUN_CIBERSORT)) {
                        filename = file.path(TME_DIR, "CIBERSORT_native_boxplot.pdf"),
                        title = "Native CIBERSORT Cell Fraction by Group",
                        width = cib_box_size["width"], height = cib_box_size["height"],
-                       group_colors = group_colors)
+                       group_colors = group_colors, stat_table = tme_statistics$native_cibersort)
 
   plot_tme_per_celltype_pdf(
     native_cib_long,
     group_col = GROUP_COLUMN, value_col = "fraction",
     filename_prefix = file.path(TME_DIR, "CIBERSORT_native"),
     title_prefix = "Native CIBERSORT",
-    group_colors = group_colors
+    group_colors = group_colors, stat_table = tme_statistics$native_cibersort
   )
 
   # Broad-category aggregation
@@ -368,6 +372,8 @@ if (isTRUE(RUN_CIBERSORT)) {
     n_samples = length(unique(native_cib_cat_long[[SAMPLE_COLUMN]])),
     n_celltypes = length(unique(native_cib_cat_long$cell_type))
   )
+  tme_statistics$native_cibersort_category <- build_tme_statistics(native_cib_cat_long, "fraction", GROUP_COLUMN,
+    outfile = file.path(TME_DIR, "CIBERSORT_native_category_statistics.csv"))
   plot_tme_barplot_pdf(native_cib_cat_long, group_col = GROUP_COLUMN, sample_col = SAMPLE_COLUMN,
                        filename = file.path(TME_DIR, "CIBERSORT_native_category_barplot.pdf"),
                        title = "Native CIBERSORT Broad Categories",
@@ -378,14 +384,14 @@ if (isTRUE(RUN_CIBERSORT)) {
                        filename = file.path(TME_DIR, "CIBERSORT_native_category_boxplot.pdf"),
                        title = "Native CIBERSORT Broad Categories by Group",
                        width = cib_cat_box_size["width"], height = cib_cat_box_size["height"],
-                       group_colors = group_colors)
+                       group_colors = group_colors, stat_table = tme_statistics$native_cibersort_category)
 
   plot_tme_per_celltype_pdf(
     native_cib_cat_long,
     group_col = GROUP_COLUMN, value_col = "fraction",
     filename_prefix = file.path(TME_DIR, "CIBERSORT_native_category"),
     title_prefix = "Native CIBERSORT Category",
-    group_colors = group_colors
+    group_colors = group_colors, stat_table = tme_statistics$native_cibersort_category
   )
 }
 
@@ -436,10 +442,13 @@ if (isTRUE(RUN_IOBR) && "estimate" %in% names(iobr_results)) {
   est_long <- melt_estimate_scores(iobr_results[["estimate"]], id_column = SAMPLE_COLUMN,
                                    group_df = group_df_for_plot,
                                    sample_col = SAMPLE_COLUMN, group_col = GROUP_COLUMN)
+  tme_statistics$iobr_estimate <- build_tme_statistics(est_long, "score", GROUP_COLUMN,
+    facet_col = "score_type", outfile = file.path(TME_DIR, "IOBR_ESTIMATE_statistics.csv"))
   plot_estimate_boxplot_pdf(est_long, group_col = GROUP_COLUMN,
     filename = file.path(TME_DIR, "IOBR_ESTIMATE_scores_boxplot.pdf"),
     title = "ESTIMATE Scores by Group", group_colors = group_colors,
-    save_individual = TRUE, individual_prefix = file.path(TME_DIR, "IOBR_ESTIMATE"))
+    save_individual = TRUE, individual_prefix = file.path(TME_DIR, "IOBR_ESTIMATE"),
+    stat_table = tme_statistics$iobr_estimate)
   plot_tme_heatmap_pdf(iobr_results[["estimate"]], meta, group_col = GROUP_COLUMN,
     sample_col = SAMPLE_COLUMN, group_colors = group_colors,
     filename = file.path(TME_DIR, "IOBR_ESTIMATE_heatmap.pdf"), title = "IOBR ESTIMATE Scores")
@@ -454,14 +463,18 @@ for (method_name in intersect(c("cibersort", "epic"), names(iobr_results))) {
   bar_size <- calc_tme_barplot_size(length(unique(method_long[[SAMPLE_COLUMN]])), length(unique(method_long$cell_type)))
   box_size <- calc_tme_boxplot_size(length(unique(method_long$cell_type)))
   prefix <- file.path(TME_DIR, paste0("IOBR_", method_label))
+  tme_statistics[[paste0("iobr_", method_name)]] <- build_tme_statistics(method_long, "fraction", GROUP_COLUMN,
+    outfile = paste0(prefix, "_statistics.csv"))
   plot_tme_barplot_pdf(method_long, group_col = GROUP_COLUMN, sample_col = SAMPLE_COLUMN,
     filename = paste0(prefix, "_barplot.pdf"), title = paste(method_label, "Cell Fractions"),
     width = bar_size["width"], height = bar_size["height"])
   plot_tme_boxplot_pdf(method_long, group_col = GROUP_COLUMN, value_col = "fraction",
     filename = paste0(prefix, "_boxplot.pdf"), title = paste(method_label, "Cell Fractions by Group"),
-    width = box_size["width"], height = box_size["height"], group_colors = group_colors)
+    width = box_size["width"], height = box_size["height"], group_colors = group_colors,
+    stat_table = tme_statistics[[paste0("iobr_", method_name)]])
   plot_tme_per_celltype_pdf(method_long, group_col = GROUP_COLUMN, value_col = "fraction",
-    filename_prefix = prefix, title_prefix = method_label, group_colors = group_colors)
+    filename_prefix = prefix, title_prefix = method_label, group_colors = group_colors,
+    stat_table = tme_statistics[[paste0("iobr_", method_name)]])
 }
 
 # Broad CIBERSORT categories use the project-maintained manual mapping.
@@ -518,12 +531,16 @@ if (isTRUE(RUN_SSGSEA) && !is.null(ssgsea_scores)) {
 
   score_long[[GROUP_COLUMN]] <- factor(score_long[[GROUP_COLUMN]], levels = GROUP_LEVELS)
   score_comparisons <- if (length(GROUP_LEVELS) >= 2) combn(GROUP_LEVELS, 2, simplify = FALSE) else list()
+  tme_statistics$ssgsea <- build_tme_statistics(score_long, "score", GROUP_COLUMN,
+    facet_col = "signature", comparisons = score_comparisons,
+    outfile = file.path(TME_DIR, "ssGSEA_statistics.csv"))
   plot_group_boxplot_pdf(
     score_long,
     value_col = "score",
     group_col = GROUP_COLUMN,
     facet_col = "signature",
     comparisons = score_comparisons,
+    stat_table = tme_statistics$ssgsea,
     method = "t.test",
     title = "ssGSEA Immune Signature Scores",
     ylab = "ssGSEA score",
@@ -581,7 +598,7 @@ if (any(requested_tme_methods) && is.null(estimate_scores) && !length(iobr_resul
   stop("None of the requested TME methods produced results. Review missing dependencies and signature coverage.")
 }
 # Targeted save so visualize_results.R can re-plot without re-running deconvolution.
-save(expr_tme, expr_native, tme_inputs, expr_tme_input, iobr_results, tme_combined, estimate_scores,
+save(expr_tme, expr_native, tme_inputs, expr_tme_input, iobr_results, tme_combined, estimate_scores, tme_statistics,
      native_cibersort, ssgsea_scores, gs, meta, group_df_for_plot, group_colors,
      SAMPLE_COLUMN, GROUP_COLUMN, GROUP_LEVELS, SPECIES, GROUP_COLORS,
      RUN_ESTIMATE, RUN_IOBR, RUN_CIBERSORT, RUN_SSGSEA,
@@ -647,6 +664,8 @@ if (SPECIES == "mouse" && !is.null(expr_tme) && !is.null(ORTHOLOG_CACHE)) {
 }
 if (!is.null(estimate_scores)) manifest_inputs <- c(manifest_inputs, estimate_reference = NA_character_)
 if (length(iobr_results)) manifest_inputs <- c(manifest_inputs, iobr_reference = NA_character_)
+if (!is.null(ssgsea_scores)) manifest_inputs <- c(manifest_inputs,
+  immune_signature_reference = immune_signature_reference_file())
 write_template_run_manifest(
   run_dir = OUTDIR, config_path = config_path, input_file = manifest_input,
   config_objects = config_objects, lib_dir = lib_dir, runner_file = file_arg,

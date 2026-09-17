@@ -256,6 +256,9 @@ if (isTRUE(RUN_TIMEPOINT_DEG)) {
   }
   count_col_names <- detect_count_columns(rawcount, COUNT_GENE_COL, NULL)
   count_meta <- read.csv(COUNT_META_FILE, check.names = FALSE)
+  required_count_meta <- unique(c(COUNT_SAMPLE_COL, TIME_COLUMN, GROUP_COLUMN, SUBJECT_COL))
+  missing_count_meta <- setdiff(required_count_meta, colnames(count_meta))
+  if (length(missing_count_meta)) stop("Requested count metadata columns are missing: ", paste(missing_count_meta, collapse = ", "))
   count_samples <- intersect(count_col_names, count_meta[[COUNT_SAMPLE_COL]])
   if (length(count_samples) == 0) {
     stop("No matching samples between raw counts and count metadata.")
@@ -309,7 +312,8 @@ if (isTRUE(RUN_TIMEPOINT_DEG)) {
     tp_res_list,
     outdir = tp_deg_dir,
     pvalue_column = "padj",
-    lfc_column = "log2FoldChange_shrunken"
+    lfc_column = "log2FoldChange_shrunken",
+    padj_cutoff = DEG_PADJ_CUTOFF, lfc_cutoff = DEG_LFC_CUTOFF
   )
 
   plot_timepoint_deg_summary_pdf(

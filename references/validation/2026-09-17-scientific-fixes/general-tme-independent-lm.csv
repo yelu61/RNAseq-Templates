@@ -1,0 +1,4 @@
+"Pathway","Comparison","group1","group2","mean1","mean2","delta","p","p.adj","direction","design_formula","test","effect_type","se","conf.low","conf.high","df","n","n1","n2","cell_type"
+"X","T_vs_C","C","T",0.146414589446077,0.411183354829329,0.20713340582009,0.783372858377667,0.783372858377667,"UP","~batch + age + condition","linear_model_t","adjusted_score_difference",0.728477635724532,-1.47273903456443,1.88700584620461,8,12,6,6,"X"
+"Z","T_vs_C","C","T",0.125783201676677,-0.258000290445115,-0.558392230270751,0.212404810405611,0.322527524157097,"DOWN","~batch + age + condition","linear_model_t","adjusted_score_difference",0.412066672145104,-1.50861968021718,0.391835219675678,8,12,6,6,"Z"
+"Y","T_vs_C","C","T",-0.623739045498898,0.315223599641617,0.685567407242083,0.215018349438065,0.322527524157097,"UP","~batch + age + condition","linear_model_t","adjusted_score_difference",0.509116341649117,-0.488456981900798,1.85959179638496,8,12,6,6,"Y"

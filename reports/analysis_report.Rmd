@@ -158,22 +158,7 @@ top_deg_table <- function(contrast, threshold = primary_threshold(), n = 8) {
 # Top enriched ORA terms for one contrast, merging the available
 # direction/ontology source tables saved under the primary threshold.
 ora_top_terms <- function(contrast, threshold = primary_threshold(), n = 6) {
-  dir_path <- file.path(gsea_dir, threshold)
-  if (!dir.exists(dir_path)) return(NULL)
-  files <- list.files(dir_path, pattern = paste0("ORA.*", contrast, "\\.csv$"), full.names = TRUE)
-  if (!length(files)) return(NULL)
-  rows <- lapply(files, function(f) {
-    df <- read_csv_safe(f)
-    if (is.null(df) || !nrow(df) || !"Description" %in% colnames(df)) return(NULL)
-    db <- if (grepl("KEGG", basename(f))) "KEGG" else "GO"
-    dirn <- if (grepl("_UP_", basename(f))) "Up" else if (grepl("_DOWN_", basename(f))) "Down" else "Both"
-    df <- utils::head(df[order(df$p.adjust), , drop = FALSE], n)
-    data.frame(Ontology = db, Direction = dirn, Term = df$Description,
-               Count = if ("Count" %in% colnames(df)) df$Count else NA_integer_,
-               padj = signif(df$p.adjust, 3), stringsAsFactors = FALSE)
-  })
-  out <- do.call(rbind, rows)
-  if (is.null(out) || !nrow(out)) NULL else out[order(out$padj), , drop = FALSE]
+  ora_report_terms(gsea_dir, contrast, threshold, n)
 }
 
 
@@ -396,7 +381,7 @@ if (!length(contrasts_ora)) {
 ora_pdfs <- list_pdfs(viz_dir, pattern = "(ORA|GO_|KEGG_).*\\.pdf$")
 if (length(ora_pdfs) > 0) {
   cat("\n## Representative ORA evidence\n\n")
-  preferred <- ora_pdfs[grepl("(^|/)standard/", ora_pdfs)]
+  preferred <- ora_pdfs[startsWith(ora_pdfs, paste0(primary_threshold(), "/"))]
   if (!length(preferred)) preferred <- ora_pdfs
   for (f in utils::head(preferred, 10)) {
     cat("\n### ", sub("\\.pdf$", "", f), "\n\n")

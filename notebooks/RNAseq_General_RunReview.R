@@ -142,13 +142,21 @@ if (length(genes_present)) {
   gene_long <- melt_gene_expression(vsd_mat, genes_present, review_group)
   gene_long$condition <- factor(gene_long$condition, levels = group_levels)
   if (!is.null(review_design$pair_id)) gene_long$pair_id <- review_design$pair_id[gene_long$sample]
+  gene_stats <- if (isTRUE(DESCRIPTIVE_ONLY)) data.frame() else pathway_group_comparison(
+    vsd_mat[genes_present, , drop = FALSE], group = review_group, group_levels = group_levels,
+    comparisons = review_design$comparison_pairs, method = review_design$method,
+    p_adjust_method = review_design$p_adjust_method, pair_id = review_design$pair_id,
+    sample_metadata = if (!is.null(review_design$score_design)) coldata else NULL,
+    design_formula = review_design$score_design)
+  if (nrow(gene_stats)) gene_stats$Gene <- gene_stats$Pathway
+  write.csv(gene_stats, file.path(review_outdir, "tables", "Selected_genes_statistics.csv"), row.names = FALSE)
   plot_group_boxplot_pdf(
     gene_long, value_col = "value", group_col = "condition", facet_col = "Gene",
     filename = file.path(review_outdir, "figures", "Selected_genes.pdf"),
     group_colors = group_colors, comparisons = review_design$comparison_pairs,
     method = review_design$method, p_adjust_method = review_design$p_adjust_method,
     pair_col = if (is.null(review_design$pair_id)) NULL else "pair_id",
-    stat_table = if (isTRUE(DESCRIPTIVE_ONLY)) data.frame() else NULL,
+    stat_table = gene_stats,
     title = "Selected genes — source-configured comparisons", ylab = "VST expression"
   )
 }
@@ -185,7 +193,9 @@ if (isTRUE(RUN_CUSTOM_GSVA)) {
     custom_scores, group = review_group, group_levels = group_levels,
     comparisons = review_design$comparison_pairs,
     method = review_design$method, p_adjust_method = review_design$p_adjust_method,
-    pair_id = review_design$pair_id
+    pair_id = review_design$pair_id,
+    sample_metadata = if (!is.null(review_design$score_design)) coldata else NULL,
+    design_formula = review_design$score_design
   )
   write.csv(data.frame(gene_set = rownames(custom_scores), custom_scores, check.names = FALSE),
             file.path(review_outdir, "tables", "custom_GSVA_scores.csv"), row.names = FALSE)
@@ -211,7 +221,8 @@ provenance <- data.frame(
   source_design = review_design$source,
   source_design_md5 = if (!is.na(review_design$source_file)) unname(tools::md5sum(review_design$source_file)) else NA_character_,
   descriptive_only = isTRUE(DESCRIPTIVE_ONLY),
-  pairwise_test = if (isTRUE(DESCRIPTIVE_ONLY)) NA_character_ else review_design$method,
+  pairwise_test = if (isTRUE(DESCRIPTIVE_ONLY)) NA_character_ else if (!is.null(review_design$score_design)) "additive linear model" else review_design$method,
+  score_design = if (is.null(review_design$score_design)) NA_character_ else paste(deparse(review_design$score_design), collapse = " "),
   p_adjust_method = if (isTRUE(DESCRIPTIVE_ONLY)) NA_character_ else review_design$p_adjust_method,
   paired = !is.null(review_design$pair_id),
   statistical_comparisons = paste(vapply(review_design$comparison_pairs, paste, character(1), collapse = " -> "), collapse = "; "),

@@ -1,0 +1,73 @@
+- Lockfile written to "/var/folders/1k/_4d1xmz92p9cv5qjbggt1m8c0000gn/T//RtmpNwVQlA/file17c7e55f1e8f3.lock".
+NULL
+The following package(s) will be updated:
+
+# CRAN -----------------------------------------------------------------------
+- locfit    [* -> 1.5-9.12]
+- statmod   [* -> 1.5.2]
+
+# https://bioc-release.r-universe.dev ----------------------------------------
+- edgeR     [* -> 4.10.1]
+- limma     [* -> 3.68.4]
+
+- Querying repositories for available source packages ... Done!
+# Downloading packages -------------------------------------------------------
+[?25l  (0/4) Downloading: edgeR, limma, locfit, statmod                                                                                                              [32m✔[0m statmod 1.5.2                            [333 kB in 1.3s]
+  (1/4) Downloading: edgeR, limma, locfit                                                                                                                       [32m✔[0m locfit 1.5-9.12                          [762 kB in 1.5s]
+  (2/4) Downloading: edgeR, limma                                                                                                                               [32m✔[0m limma 3.68.4                             [2.8 MB in 1.6s]
+  (3/4) Downloading: edgeR                                                                                                                                      [32m✔[0m edgeR 4.10.1                             [3.1 MB in 4.2s]
+                                                                                Successfully downloaded 4 packages in 4.3 seconds.
+
+# Installing packages --------------------------------------------------------
+                                                                                [32m✔[0m locfit 1.5-9.12                          [installed binary]
+                                                                                [32m✔[0m statmod 1.5.2                            [installed binary]
+  (2/4) Installing: limma                                                         (2/4) Installing: limma                                                         (2/4) Installing: limma                                                                                                                                       [32m✔[0m limma 3.68.4                             [built from source in 7.1s]
+  (3/4) Installing: edgeR                                                         (3/4) Installing: edgeR                                                                                                                                       [31m✖[0m edgeR 4.10.1                            
+Successfully installed 3 packages in 8.6 seconds.
+
+The following package(s) were not installed successfully:
+- [edgeR]: install failed
+You may need to manually download and install these packages.
+
+# edgeR ----------------------------------------------------------------------
+* installing *source* package ‘edgeR’ ...
+** this is package ‘edgeR’ version ‘4.10.1’
+** using staged installation
+** libs
+using C compiler: ‘Apple clang version 21.0.0 (clang-2100.3.34.2)’
+using SDK: ‘MacOSX27.0.sdk’
+clang -arch arm64 -I"/Library/Frameworks/R.framework/Resources/include" -DNDEBUG   -I/opt/R/arm64/include    -fPIC  -falign-functions=64 -Wall -g -O2  -c R_exports.c -o R_exports.o
+clang -arch arm64 -I"/Library/Frameworks/R.framework/Resources/include" -DNDEBUG   -I/opt/R/arm64/include    -fPIC  -falign-functions=64 -Wall -g -O2  -c R_process_hairpin_reads.c -o R_process_hairpin_reads.o
+clang -arch arm64 -I"/Library/Frameworks/R.framework/Resources/include" -DNDEBUG   -I/opt/R/arm64/include    -fPIC  -falign-functions=64 -Wall -g -O2  -c add_prior_count.c -o add_prior_count.o
+clang -arch arm64 -I"/Library/Frameworks/R.framework/Resources/include" -DNDEBUG   -I/opt/R/arm64/include    -fPIC  -falign-functions=64 -Wall -g -O2  -c clowess.c -o clowess.o
+clang -arch arm64 -I"/Library/Frameworks/R.framework/Resources/include" -DNDEBUG   -I/opt/R/arm64/include    -fPIC  -falign-functions=64 -Wall -g -O2  -c compute_apl.c -o compute_apl.o
+clang -arch arm64 -I"/Library/Frameworks/R.framework/Resources/include" -DNDEBUG   -I/opt/R/arm64/include    -fPIC  -falign-functions=64 -Wall -g -O2  -c compute_cpm.c -o compute_cpm.o
+clang -arch arm64 -I"/Library/Frameworks/R.framework/Resources/include" -DNDEBUG   -I/opt/R/arm64/include    -fPIC  -falign-functions=64 -Wall -g -O2  -c compute_nbdev.c -o compute_nbdev.o
+clang -arch arm64 -I"/Library/Frameworks/R.framework/Resources/include" -DNDEBUG   -I/opt/R/arm64/include    -fPIC  -falign-functions=64 -Wall -g -O2  -c exact_test_by_dev.c -o exact_test_by_dev.o
+clang -arch arm64 -I"/Library/Frameworks/R.framework/Resources/include" -DNDEBUG   -I/opt/R/arm64/include    -fPIC  -falign-functions=64 -Wall -g -O2  -c fmm_spline.c -o fmm_spline.o
+clang -arch arm64 -I"/Library/Frameworks/R.framework/Resources/include" -DNDEBUG   -I/opt/R/arm64/include    -fPIC  -falign-functions=64 -Wall -g -O2  -c glm.c -o glm.o
+clang -arch arm64 -I"/Library/Frameworks/R.framework/Resources/include" -DNDEBUG   -I/opt/R/arm64/include    -fPIC  -falign-functions=64 -Wall -g -O2  -c good_turing.c -o good_turing.o
+clang -arch arm64 -I"/Library/Frameworks/R.framework/Resources/include" -DNDEBUG   -I/opt/R/arm64/include    -fPIC  -falign-functions=64 -Wall -g -O2  -c init.c -o init.o
+clang -arch arm64 -I"/Library/Frameworks/R.framework/Resources/include" -DNDEBUG   -I/opt/R/arm64/include    -fPIC  -falign-functions=64 -Wall -g -O2  -c interpolator.c -o interpolator.o
+clang -arch arm64 -I"/Library/Frameworks/R.framework/Resources/include" -DNDEBUG   -I/opt/R/arm64/include    -fPIC  -falign-functions=64 -Wall -g -O2  -c loess_by_col.c -o loess_by_col.o
+clang -arch arm64 -I"/Library/Frameworks/R.framework/Resources/include" -DNDEBUG   -I/opt/R/arm64/include    -fPIC  -falign-functions=64 -Wall -g -O2  -c object.c -o object.o
+clang -arch arm64 -I"/Library/Frameworks/R.framework/Resources/include" -DNDEBUG   -I/opt/R/arm64/include    -fPIC  -falign-functions=64 -Wall -g -O2  -c ql_glm.c -o ql_glm.o
+clang -arch arm64 -I"/Library/Frameworks/R.framework/Resources/include" -DNDEBUG   -I/opt/R/arm64/include    -fPIC  -falign-functions=64 -Wall -g -O2  -c ql_weights.c -o ql_weights.o
+clang -arch arm64 -dynamiclib -Wl,-headerpad_max_install_names -undefined dynamic_lookup -L/Library/Frameworks/R.framework/Resources/lib -L/opt/R/arm64/lib -o edgeR.so R_exports.o R_process_hairpin_reads.o add_prior_count.o clowess.o compute_apl.o compute_cpm.o compute_nbdev.o exact_test_by_dev.o fmm_spline.o glm.o good_turing.o init.o interpolator.o loess_by_col.o object.o ql_glm.o ql_weights.o -L/Library/Frameworks/R.framework/Resources/lib -lRlapack -L/Library/Frameworks/R.framework/Resources/lib -lRblas -L/opt/gfortran/lib/gcc/aarch64-apple-darwin20.0/14.2.0 -L/opt/gfortran/lib -lemutls_w -lheapt_w -lgfortran -lquadmath -F/Library/Frameworks/R.framework/.. -framework R
+ld: warning: search path '/opt/gfortran/lib/gcc/aarch64-apple-darwin20.0/14.2.0' not found
+ld: warning: search path '/opt/gfortran/lib' not found
+ld: library 'emutls_w' not found
+clang: error: linker command failed with exit code 1 (use -v to see invocation)
+make: *** [edgeR.so] Error 1
+ERROR: compilation failed for package ‘edgeR’
+* removing ‘/private/tmp/rnaseq-science-restored-library-verified/.renv/1/edgeR’
+
+[?25hError: failed to install "edgeR"
+Traceback (most recent calls last):
+4: renv::restore(project = root, library = destination, lockfile = lockfile, 
+       prompt = FALSE)
+3: renv_restore_run_actions(project, diff, current, lockfile, rebuild, 
+       strict, descriptions, retry)
+2: stopf("failed to install %s", paste(dQuote(failed), collapse = ", "))
+1: stop(sprintf(fmt, ...), call. = call.)
+Execution halted

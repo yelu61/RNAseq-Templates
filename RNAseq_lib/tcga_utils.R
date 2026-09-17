@@ -34,14 +34,16 @@ symbolize_and_dedup <- function(mat, id_map,
                                   id_col = "gene_id", symbol_col = "gene_name",
                                   biotype_col = NULL, biotype_filter = NULL) {
   df <- as.data.frame(mat, check.names = FALSE)
+  expr_cols <- colnames(df)
   df[[id_col]] <- rownames(df)
+  if (anyDuplicated(id_map[[id_col]])) stop("id_map must have one annotation row per feature ID.")
+  if (length(intersect(expr_cols, colnames(id_map)))) stop("Annotation columns collide with expression sample names.")
   df <- dplyr::inner_join(df, id_map, by = id_col)
 
   if (!is.null(biotype_col) && biotype_col %in% colnames(df) && !is.null(biotype_filter)) {
     df <- df[df[[biotype_col]] == biotype_filter, , drop = FALSE]
   }
 
-  expr_cols <- setdiff(colnames(df), c(id_col, symbol_col, biotype_col))
   df$mean_expr <- rowMeans(df[, expr_cols, drop = FALSE])
   df <- df[order(df$mean_expr, decreasing = TRUE), ]
   df <- df[!duplicated(df[[symbol_col]]), ]
@@ -91,40 +93,77 @@ infer_tcga_tumor_normal <- function(barcodes, tumor_label = "Tumor", normal_labe
   ifelse(code < 10, tumor_label, normal_label)
 }
 
-# Prepare a clean survival data frame from TCGA clinical metadata.
+# Prepare patient-level overall survival with an explicit endpoint audit.
 prepare_tcga_survival <- function(clinical,
                                     barcode_col = "barcode",
                                     vital_col = "vital_status",
                                     death_days_col = "days_to_death",
                                     followup_days_col = "days_to_last_follow_up",
-                                    tissue_col = "tissue_type",
-                                    tumor_only = TRUE) {
-  required <- c(barcode_col, vital_col, death_days_col, followup_days_col)
+                                    tissue_col = "tissue_type", tumor_only = TRUE,
+                                    patient_col = NULL, selected_samples = NULL,
+                                    additional_followup_cols = NULL,
+                                    exclusions_file = NULL) {
+  required <- unique(c(barcode_col, vital_col, death_days_col, followup_days_col,
+                       patient_col, additional_followup_cols))
   missing_cols <- setdiff(required, colnames(clinical))
-  if (length(missing_cols) > 0) {
-    stop("Missing survival columns: ", paste(missing_cols, collapse = ", "))
+  if (length(missing_cols)) stop("Missing survival columns: ", paste(missing_cols, collapse = ", "))
+  out <- as.data.frame(clinical, stringsAsFactors = FALSE)
+  barcode <- as.character(out[[barcode_col]])
+  if (anyNA(barcode) || any(!nzchar(barcode)) || anyDuplicated(barcode)) {
+    stop("Survival sample barcodes must be non-empty and unique.")
   }
-
-  out <- clinical[, required, drop = FALSE]
-  if (!is.null(tissue_col) && tissue_col %in% colnames(clinical)) {
-    out[[tissue_col]] <- clinical[[tissue_col]]
+  if (is.null(patient_col)) {
+    if (any(!grepl("^TCGA-[[:alnum:]]{2}-[[:alnum:]]{4}-", barcode))) {
+      stop("Non-TCGA sample identifiers require an explicit patient_col for patient-level survival.")
+    }
+    patient <- substr(barcode, 1, 12)
+  } else patient <- trimws(as.character(out[[patient_col]]))
+  if (anyNA(patient) || any(!nzchar(patient))) stop("Survival patient IDs cannot be missing or empty.")
+  if (!is.null(selected_samples)) {
+    if (anyNA(selected_samples) || anyDuplicated(selected_samples) ||
+        length(setdiff(selected_samples, barcode))) stop("selected_samples must name unique available survival samples.")
   }
-
-  # Convert NA strings / blanks to NA
-  for (col in c(death_days_col, followup_days_col)) {
-    out[[col]] <- suppressWarnings(as.numeric(as.character(out[[col]])))
+  num <- function(x) suppressWarnings(as.numeric(as.character(x)))
+  death <- num(out[[death_days_col]])
+  followup_values <- lapply(c(followup_days_col, additional_followup_cols), function(col) num(out[[col]]))
+  followup <- do.call(pmax, c(followup_values, list(na.rm = TRUE)))
+  vital <- toupper(trimws(as.character(out[[vital_col]])))
+  reason <- rep(NA_character_, nrow(out))
+  mark <- function(condition, label) {
+    idx <- which(condition & is.na(reason))
+    reason[idx] <<- label
   }
-  out[[vital_col]] <- toupper(as.character(out[[vital_col]]))
-
-  out$days_to_death <- out[[death_days_col]]
-  out$days_to_last_follow_up <- out[[followup_days_col]]
-  out$time <- pmax(out$days_to_death, out$days_to_last_follow_up, na.rm = TRUE)
-  out$status <- ifelse(out[[vital_col]] == "DEAD", 1, 0)
-  out <- out[!is.na(out$time) & out$time > 0, ]
-
-  if (tumor_only && !is.null(tissue_col) && tissue_col %in% colnames(out)) {
-    out <- out[toupper(out[[tissue_col]]) == "TUMOR", ]
+  if (!is.null(selected_samples)) mark(!barcode %in% selected_samples, "not_selected_sample")
+  if (tumor_only) {
+    if (is.null(tissue_col) || !tissue_col %in% names(out)) stop("tumor_only survival requires a tissue column.")
+    tissue <- toupper(trimws(as.character(out[[tissue_col]])))
+    mark(is.na(tissue) | tissue != "TUMOR", "not_tumor")
   }
+  mark(is.na(vital) | !vital %in% c("ALIVE", "DEAD"), "unknown_vital_status")
+  mark(vital == "DEAD" & (!is.finite(death) | death <= 0), "missing_or_invalid_death_time")
+  mark(vital == "ALIVE" & (!is.finite(followup) | followup <= 0), "missing_or_invalid_followup_time")
+  mark(vital == "ALIVE" & is.finite(death), "alive_with_death_time")
+  mark(vital == "DEAD" & is.finite(death) & is.finite(followup) & followup > death,
+       "followup_after_death")
+  out$patient_id <- patient
+  out$time <- ifelse(vital == "DEAD", death, followup)
+  out$status <- ifelse(vital == "DEAD", 1L, ifelse(vital == "ALIVE", 0L, NA_integer_))
+  retained <- which(is.na(reason))
+  duplicate_patient <- duplicated(patient[retained]) | duplicated(patient[retained], fromLast = TRUE)
+  if (any(duplicate_patient)) reason[retained[duplicate_patient]] <- "duplicate_patient_requires_selection"
+  excluded <- data.frame(barcode = barcode[!is.na(reason)], patient_id = patient[!is.na(reason)],
+    reason = reason[!is.na(reason)], vital_status = vital[!is.na(reason)],
+    death_time = death[!is.na(reason)], followup_time = followup[!is.na(reason)], stringsAsFactors = FALSE)
+  if (!is.null(exclusions_file)) {
+    dir.create(dirname(exclusions_file), recursive = TRUE, showWarnings = FALSE)
+    utils::write.csv(excluded, exclusions_file, row.names = FALSE)
+  }
+  if (any(duplicate_patient)) {
+    stop("Multiple eligible samples for a survival patient. Supply selected_samples using a documented primary-sample rule; no automatic deduplication is performed.")
+  }
+  out <- out[is.na(reason), , drop = FALSE]
+  attr(out, "exclusions") <- excluded
+  attr(out, "endpoint") <- "overall_survival_days; alive=last_followup; dead=death_time; one_sample_per_patient"
   out
 }
 
@@ -149,7 +188,8 @@ run_clinical_km <- function(surv_df, clinical_df, var_cols,
 
     tmp <- clinical_df[, c("barcode", var), drop = FALSE]
     tmp <- tmp[!is.na(tmp[[var]]) & tmp[[var]] != "", , drop = FALSE]
-    merged <- merge(surv_df, tmp, by = "barcode", all.x = FALSE)
+    merged <- if (var %in% colnames(surv_df)) surv_df else merge(surv_df, tmp, by = "barcode", all.x = FALSE)
+    merged <- merged[!is.na(merged[[var]]) & merged[[var]] != "", , drop = FALSE]
     if (nrow(merged) < 5) {
       warning("Too few samples with non-missing ", var, " for KM plot.")
       next

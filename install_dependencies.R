@@ -65,6 +65,7 @@ cran_packages <- c(
   "testthat",       # regression test suite
   "jsonlite",       # notebook JSON validation
   "rprojroot",      # robust repository path discovery
+  "IRkernel",       # clean-kernel notebook/CLI integration
   "rmarkdown",      # HTML report rendering (fallback when quarto CLI is absent)
   "babelgene",      # offline mouse-human ortholog mapping
   "e1071",          # native CIBERSORT support

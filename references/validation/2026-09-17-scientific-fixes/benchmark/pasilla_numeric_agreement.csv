@@ -1,0 +1,9 @@
+"column","compared_finite_rows","max_absolute_difference","identical_missingness","identical_nonfinite","passed"
+"baseMean",8148,0,TRUE,TRUE,TRUE
+"log2FoldChange_raw",8148,0,TRUE,TRUE,TRUE
+"lfcSE_raw",8148,0,TRUE,TRUE,TRUE
+"stat",8148,0,TRUE,TRUE,TRUE
+"pvalue",8148,0,TRUE,TRUE,TRUE
+"padj",8148,0,TRUE,TRUE,TRUE
+"log2FoldChange_shrunken",8148,0,TRUE,TRUE,TRUE
+"lfcSE_shrunken",8148,0,TRUE,TRUE,TRUE

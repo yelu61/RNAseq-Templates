@@ -46,7 +46,10 @@ general_stages <- function() c("input", "qc", "model", "thresholds", "deg_plots"
     rm("org_db", envir = e)
     on.exit(e$org_db <- org, add = TRUE)
   }
-  saveRDS(workflow, file.path(workflow$run_dir, "workflow_state.rds"))
+  temporary <- tempfile(".workflow-state-", tmpdir = workflow$run_dir)
+  on.exit(unlink(temporary), add = TRUE)
+  saveRDS(workflow, temporary)
+  if (!file.rename(temporary, file.path(workflow$run_dir, "workflow_state.rds"))) stop("Cannot atomically save workflow checkpoint.")
 }
 
 record_general_job <- function(module, comparison = "", threshold = "", artifact = "",
@@ -87,9 +90,15 @@ create_general_workflow <- function(config_file, run_dir, lib_dir = Sys.getenv("
   defaults <- list(RUN_ORA = TRUE, RUN_GSEA = TRUE, RUN_GSVA = TRUE, RUN_KEGG = TRUE,
     GO_REFERENCE = NULL, KEGG_REFERENCE = NULL,
     GROUP_COLORS = NULL, DESEQ_ALPHA = 0.1, ANALYSIS_SEED = 123L,
-    TF_P_CUTOFF = 0.05, TF_LFC_CUTOFF = 1.0)
+    TF_P_CUTOFF = 0.05, TF_ACTIVITY_DIFF_CUTOFF = 1.0,
+    SAMPLE_METADATA_FILE = NULL, SAMPLE_ID_COLUMN = "sample",
+    TME_ALLOW_INTERVAL_LENGTH = FALSE)
   for (name in names(defaults)) if (!exists(name, e, inherits = FALSE)) e[[name]] <- defaults[[name]]
   e$config_objects <- unique(c(e$config_objects, names(defaults)))
+  if (exists("TF_LFC_CUTOFF", e, inherits = FALSE)) {
+    warning("TF_LFC_CUTOFF is deprecated: it denotes a difference in activity NES, not log2 fold change.")
+    e$TF_ACTIVITY_DIFF_CUTOFF <- e$TF_LFC_CUTOFF
+  }
   .general_validate_thresholds(e)
   if (!e$PAIRWISE_TEST_METHOD %in% c("t.test", "wilcox.test")) stop("Unsupported PAIRWISE_TEST_METHOD.")
   if (!e$PAIRWISE_P_ADJUST_METHOD %in% stats::p.adjust.methods) stop("Unsupported PAIRWISE_P_ADJUST_METHOD.")
@@ -100,7 +109,7 @@ create_general_workflow <- function(config_file, run_dir, lib_dir = Sys.getenv("
     }
     value
   }
-  for (field in c("INPUT_FILE", "GO_REFERENCE", "KEGG_REFERENCE")) {
+  for (field in c("INPUT_FILE", "GO_REFERENCE", "KEGG_REFERENCE", "SAMPLE_METADATA_FILE")) {
     value <- e[[field]]
     if (is.list(value) && !is.data.frame(value)) value <- lapply(value, resolve_path) else value <- resolve_path(value)
     e[[field]] <- value
@@ -115,6 +124,16 @@ create_general_workflow <- function(config_file, run_dir, lib_dir = Sys.getenv("
                  "enrichment_utils.R", "pathway_utils.R", "batch_utils.R", "design_utils.R", "report_utils.R")) {
     sys.source(file.path(lib_dir, file), envir = e)
   }
+  if (!is.null(e$SAMPLE_METADATA_FILE)) {
+    metadata <- e$read_sample_metadata(e$SAMPLE_METADATA_FILE, sample_id_col = e$SAMPLE_ID_COLUMN,
+                                      required_columns = "condition")
+    if (!all(metadata$condition %in% e$GROUP_LEVELS)) stop("GROUP_LEVELS must include every condition in SAMPLE_METADATA_FILE.")
+    e$SAMPLE_NAMES <- setNames(rownames(metadata), rownames(metadata))
+    e$GROUPS <- setNames(metadata$condition, rownames(metadata))
+    e$BATCH_VECTOR <- if ("batch" %in% names(metadata)) setNames(metadata$batch, rownames(metadata)) else NULL
+    e$PAIR_ID <- if ("pair_id" %in% names(metadata)) setNames(metadata$pair_id, rownames(metadata)) else NULL
+  }
+  e$validate_comparisons(e$COMPARISONS, e$GROUP_LEVELS)
   e$record_general_job <- record_general_job
   th <- e$THRESHOLD_GRID[e$THRESHOLD_GRID$name == e$DEFAULT_THRESHOLD, , drop = FALSE]
   e$DEFAULT_DEG_PVALUE_COLUMN <- e$threshold_p_column(th, e$DEG_PVALUE_COLUMN)
@@ -137,8 +156,11 @@ create_general_workflow <- function(config_file, run_dir, lib_dir = Sys.getenv("
   reference_files <- unlist(lapply(list(e$GO_REFERENCE, e$KEGG_REFERENCE), function(x) {
     if (is.character(x)) x else if (is.list(x) && !is.data.frame(x)) unlist(Filter(is.character, x)) else character()
   }))
-  source_files <- unique(c(config_file, e$INPUT_FILE, pipeline,
-                           list.files(lib_dir, "[.]R$", full.names = TRUE), reference_files))
+  source_files <- unique(c(config_file, e$INPUT_FILE, e$SAMPLE_METADATA_FILE, pipeline,
+    file.path(dirname(lib_dir), "templates", "General", "config.R"),
+    list.files(file.path(dirname(lib_dir), "reports"), "[.](qmd|Rmd)$", full.names = TRUE),
+    list.files(file.path(lib_dir, "resources"), recursive = TRUE, full.names = TRUE),
+    list.files(lib_dir, "[.]R$", full.names = TRUE), reference_files))
   wf$source_md5 <- tools::md5sum(source_files[file.exists(source_files)])
   wf$derivative <- FALSE
   dir.create(run_dir, recursive = TRUE, showWarnings = FALSE)
@@ -167,7 +189,16 @@ create_general_workflow <- function(config_file, run_dir, lib_dir = Sys.getenv("
   ggplot2::theme_set(e$theme_publication())
 }
 
+.general_verify_sources <- function(workflow) {
+  actual <- tools::md5sum(names(workflow$source_md5))
+  if (anyNA(actual) || !identical(unname(actual), unname(workflow$source_md5))) {
+    stop("Workflow input/config/backend/reference changed; do not reuse this checkpoint. Start a new analysis.")
+  }
+  invisible(TRUE)
+}
+
 run_general_stage <- function(workflow, stage) {
+  .general_verify_sources(workflow)
   if (!stage %in% workflow$status$stage) stop("Unknown General stage: ", stage)
   i <- match(stage, workflow$status$stage)
   if (workflow$status$status[i] %in% c("completed", "empty", "disabled", "not_applicable", "reused")) {
@@ -176,7 +207,8 @@ run_general_stage <- function(workflow, stage) {
   dependencies <- list(input = character(), qc = "input", model = "qc", thresholds = "model",
     deg_plots = "thresholds", ora = "thresholds", gsea = "model", gsva = "qc",
     single_genes = "model", overlap = "thresholds", tf = "qc", tme = "input",
-    report = "thresholds", finalize = setdiff(general_stages(), "finalize"))
+    report = setdiff(general_stages(), c("report", "finalize")),
+    finalize = setdiff(general_stages(), "finalize"))
   deps <- match(dependencies[[stage]], workflow$status$stage)
   if (any(workflow$status$status[deps] %in% c("pending", "running", "failed"))) {
     stop("Run prerequisite stages first: ", paste(workflow$status$stage[deps], collapse = ", "))
@@ -213,9 +245,17 @@ run_general_stage <- function(workflow, stage) {
       cat(format(Sys.time(), "%Y-%m-%d %H:%M:%S"), stage, "warning:", conditionMessage(w), "\n",
           file = file.path(workflow$run_dir, "workflow.log"), append = TRUE)
     })
-    workflow$status$status[i] <- "completed"
-    workflow$status$reason[i] <- ""
-    cat(format(Sys.time(), "%Y-%m-%d %H:%M:%S"), stage, "completed\n",
+    .general_verify_sources(workflow)
+    jobs <- e$jobs[e$jobs$module == stage, , drop = FALSE]
+    if (nrow(jobs) && any(!jobs$status %in% c("completed", "empty", "not_applicable", "disabled"))) {
+      stop("Stage has an unsuccessful requested task: ", stage)
+    }
+    outcome <- if (!nrow(jobs) || any(jobs$status == "completed")) "completed" else
+      if (any(jobs$status == "empty")) "empty" else
+      if (all(jobs$status == "disabled")) "disabled" else "not_applicable"
+    workflow$status$status[i] <- outcome
+    workflow$status$reason[i] <- if (outcome == "completed") "" else "See workflow_jobs.csv for per-task reasons."
+    cat(format(Sys.time(), "%Y-%m-%d %H:%M:%S"), stage, paste0(outcome, "\n"),
         file = file.path(workflow$run_dir, "workflow.log"), append = TRUE)
     .general_snapshot(workflow)
     .general_write_status(workflow)
@@ -280,9 +320,7 @@ show_general_stage <- function(workflow, stage, max_figures = 4L) {
 load_general_workflow <- function(run_dir, verify = TRUE) {
   run_dir <- normalizePath(run_dir, mustWork = TRUE)
   wf <- readRDS(file.path(run_dir, "workflow_state.rds"))
-  if (verify && !identical(unname(tools::md5sum(names(wf$source_md5))), unname(wf$source_md5))) {
-    stop("Workflow input/config/backend changed; do not reuse this checkpoint. Start a new analysis.")
-  }
+  if (verify) .general_verify_sources(wf)
   wf$run_dir <- run_dir
   wf
 }

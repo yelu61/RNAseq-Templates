@@ -552,13 +552,16 @@ counts_to_fpkm <- function(counts_mat, gene_lengths_kb) {
 #' @param start_col Column with gene start coordinates.
 #' @param end_col Column with gene end coordinates.
 #' @param length_unit Unit of length_col if provided: "bp" or "kb".
+#' @param allow_interval_length Explicitly allow a continuous interval length.
+#'   Only valid when the counted feature is that interval; not exon-summarized RNA.
 #' @return Named numeric vector of lengths in kb.
 extract_gene_lengths <- function(raw_annot,
                                  id_col = "gene_id",
                                  length_col = NULL,
                                  start_col = "gene_start",
                                  end_col = "gene_end",
-                                 length_unit = c("bp", "kb")) {
+                                 length_unit = c("bp", "kb"),
+                                 allow_interval_length = FALSE) {
   raw_annot <- as.data.frame(raw_annot, check.names = FALSE)
   length_unit <- match.arg(length_unit)
 
@@ -567,18 +570,23 @@ extract_gene_lengths <- function(raw_annot,
   }
   ids <- as.character(raw_annot[[id_col]])
 
-  if (!is.null(length_col) && length_col %in% colnames(raw_annot)) {
+  if (!is.null(length_col)) {
+    if (length(length_col) != 1L || !length_col %in% colnames(raw_annot)) {
+      stop("Declared length_col is missing: ", paste(length_col, collapse = ", "),
+           ". Supply lengths matching the counted features; no coordinate fallback is used.")
+    }
     lengths <- as.numeric(as.character(raw_annot[[length_col]]))
     if (length_unit == "bp") lengths <- lengths / 1000
-  } else if (all(c(start_col, end_col) %in% colnames(raw_annot))) {
+  } else if (isTRUE(allow_interval_length) && all(c(start_col, end_col) %in% colnames(raw_annot))) {
     starts <- as.numeric(as.character(raw_annot[[start_col]]))
     ends <- as.numeric(as.character(raw_annot[[end_col]]))
     lengths <- (ends - starts + 1) / 1000
   } else {
-    stop("Gene length information not found. Provide length_col or start_col/end_col.")
+    stop("Provide length_col with lengths matching the counted features (e.g. aggregated exonic Length). ",
+         "Genomic start/end spans are not RNA transcript lengths. Continuous interval counts require explicit allow_interval_length = TRUE.")
   }
 
-  if (any(is.na(lengths)) || any(lengths <= 0)) {
+  if (any(!is.finite(lengths)) || any(lengths <= 0)) {
     stop("Some gene lengths are missing or non-positive. Check length/start/end columns.")
   }
 

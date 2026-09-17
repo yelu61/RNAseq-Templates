@@ -98,6 +98,111 @@ score_gene_sets <- function(expr, gene_sets,
   scores
 }
 
+# Resolve complete pairs before either a parametric or permutation comparison.
+.pathway_pair_indices <- function(group, pair_id, group1, group2) {
+  a <- which(group == group1); b <- which(group == group2)
+  ids1 <- as.character(pair_id[a]); ids2 <- as.character(pair_id[b])
+  if (anyNA(pair_id) || any(!nzchar(trimws(as.character(pair_id)))) ||
+      anyDuplicated(ids1) || anyDuplicated(ids2)) {
+    stop("Paired pathway comparisons require one non-missing pair ID per condition.")
+  }
+  if (!setequal(ids1, ids2) || length(ids1) < 2L) {
+    stop("Paired pathway comparisons require at least two complete pairs: ", group1, " vs ", group2)
+  }
+  list(a = a, b = b[match(ids1, ids2)])
+}
+
+# Ordinary fixed-effect score models. The input is a score, so the coefficient
+# is an adjusted score difference, not a log fold-change. No empirical-Bayes
+# moderation is applied: SE, residual df and two-sided t P match ordinary lm().
+.pathway_model_comparison <- function(score_mat, group, comparisons, sample_metadata,
+                                      design_formula, pair_id, p_adjust_method) {
+  if (!requireNamespace("limma", quietly = TRUE)) stop("Package 'limma' is required for score-level models.")
+  if (!is.data.frame(sample_metadata)) stop("`sample_metadata` must be a data frame with sample IDs as row names.")
+  sample_ids <- rownames(sample_metadata)
+  if (is.null(sample_ids) || anyNA(sample_ids) || any(!nzchar(sample_ids)) ||
+      anyDuplicated(sample_ids) || !setequal(sample_ids, colnames(score_mat))) {
+    stop("`sample_metadata` row names must exactly match the score matrix sample IDs.")
+  }
+  metadata <- sample_metadata[colnames(score_mat), , drop = FALSE]
+  if (!"condition" %in% names(metadata) ||
+      anyNA(metadata$condition) || !identical(as.character(metadata$condition), as.character(group))) {
+    stop("`sample_metadata$condition` must agree with the sample-aligned `group` vector.")
+  }
+  metadata$condition <- factor(as.character(group), levels = levels(group))
+  if (!inherits(design_formula, "formula") || length(design_formula) != 2L) {
+    stop("`design_formula` must be a one-sided additive formula containing condition.")
+  }
+  if (!is.null(pair_id)) {
+    if ("pair_id" %in% names(metadata) &&
+        !identical(as.character(metadata$pair_id), as.character(pair_id))) {
+      stop("`sample_metadata$pair_id` does not agree with the aligned `pair_id` vector.")
+    }
+    metadata$pair_id <- factor(as.character(pair_id))
+    design_formula <- stats::update(design_formula, ~ pair_id + .)
+  } else if ("pair_id" %in% all.vars(design_formula) && "pair_id" %in% names(metadata)) {
+    metadata$pair_id <- factor(metadata$pair_id)
+    pair_id <- as.character(metadata$pair_id)
+  }
+  model_terms <- stats::terms(design_formula)
+  variables <- all.vars(design_formula)
+  labels <- attr(model_terms, "term.labels")
+  if (!"condition" %in% labels || any(attr(model_terms, "order") != 1L) ||
+      !setequal(labels, variables)) {
+    stop("Score-level models support additive, untransformed covariates only; interactions and transforms are not supported.")
+  }
+  missing <- setdiff(variables, names(metadata))
+  if (length(missing)) stop("Score-level model metadata is missing: ", paste(missing, collapse = ", "))
+  if (anyNA(metadata[, variables, drop = FALSE]) || any(vapply(metadata[, variables, drop = FALSE],
+      function(x) is.numeric(x) && any(!is.finite(x)), logical(1)))) {
+    stop("Score-level model covariates must not contain missing or non-finite values.")
+  }
+  if (is.null(comparisons)) comparisons <- utils::combn(levels(group), 2L, simplify = FALSE)
+  if (!length(comparisons)) stop("At least one score-level comparison is required.")
+  for (pair in comparisons) {
+    if (length(pair) != 2L || anyNA(pair) || pair[1] == pair[2] ||
+        !all(pair %in% as.character(group))) stop("Score-level comparisons must name two observed, distinct conditions.")
+    if (!is.null(pair_id)) .pathway_pair_indices(group, pair_id, pair[1], pair[2])
+  }
+  # Keep declared condition coding, while discarding unused covariate levels
+  # after sample exclusion. Every other design column must remain estimable.
+  for (nm in setdiff(variables, "condition")) {
+    if (is.factor(metadata[[nm]])) metadata[[nm]] <- droplevels(metadata[[nm]])
+  }
+  design <- stats::model.matrix(design_formula, data = metadata)
+  if (qr(design)$rank < ncol(design)) stop("Score-level design is rank deficient; condition and covariates are not separately estimable.")
+  residual_df <- nrow(design) - ncol(design)
+  if (residual_df < 1L) stop("Score-level design has no residual degrees of freedom.")
+  fit <- limma::lmFit(score_mat, design)
+  coefficient_covariance <- solve(crossprod(design))
+  formula_label <- paste(deparse(design_formula, width.cutoff = 500L), collapse = " ")
+  rows <- lapply(comparisons, function(pair) {
+    # Additive contrast: hold the same observed covariates in both rows.
+    counterfactual <- metadata[c(1L, 1L), , drop = FALSE]
+    counterfactual$condition <- factor(c(pair[2], pair[1]), levels = levels(group))
+    contrast_design <- stats::model.matrix(design_formula, data = counterfactual,
+      contrasts.arg = attr(design, "contrasts"))
+    contrast <- contrast_design[1L, colnames(design)] - contrast_design[2L, colnames(design)]
+    effect <- drop(fit$coefficients %*% contrast)
+    se <- fit$sigma * sqrt(drop(t(contrast) %*% coefficient_covariance %*% contrast))
+    statistic <- effect / se
+    p <- 2 * stats::pt(abs(statistic), df = residual_df, lower.tail = FALSE)
+    critical <- stats::qt(0.975, df = residual_df)
+    data.frame(Pathway = rownames(score_mat), Comparison = paste0(pair[2], "_vs_", pair[1]),
+      group1 = pair[1], group2 = pair[2],
+      mean1 = rowMeans(score_mat[, group == pair[1], drop = FALSE]),
+      mean2 = rowMeans(score_mat[, group == pair[2], drop = FALSE]), delta = effect,
+      p = p, p.adj = NA_real_, direction = ifelse(effect > 0, "UP", ifelse(effect < 0, "DOWN", "NO_CHANGE")),
+      design_formula = formula_label, test = "linear_model_t", effect_type = "adjusted_score_difference",
+      se = se, conf.low = effect - critical * se, conf.high = effect + critical * se,
+      df = residual_df, n = ncol(score_mat), n1 = sum(group == pair[1]), n2 = sum(group == pair[2]),
+      stringsAsFactors = FALSE, row.names = NULL)
+  })
+  out <- dplyr::bind_rows(rows)
+  out$p.adj <- stats::p.adjust(out$p, method = p_adjust_method)
+  out
+}
+
 # Compare gene-set scores between groups for every set. `score_mat` is a
 # gene_set x sample matrix; `group` is a per-sample grouping vector aligned to
 # colnames(score_mat). `comparisons` is a list of c(control, treatment) pairs, so
@@ -105,12 +210,21 @@ score_gene_sets <- function(expr, gene_sets,
 # Per-comparison statistics reuse pairwise_effect_table(); the p-value adjustment
 # is applied once across ALL set x comparison tests (global), matching the
 # convention of a single BH correction over the whole pathway panel.
+# With sample_metadata (sample IDs as row names) and design_formula, use an
+# ordinary additive fixed-effect model instead. Then mean1/mean2 remain observed
+# group means, while delta is covariate-adjusted; SE/95% CI and residual df are
+# reported explicitly. Pairwise tests remain the default for compatibility.
+# Exact permutations preserve pair blocks when pair_id is present, and stop
+# before allocating more than max_permutations assignments. Optional paired
+# standardized effects use the SD of within-pair differences (Hedges gz).
 pathway_group_comparison <- function(score_mat, group, group_levels = NULL,
                                      comparisons = NULL, method = "t.test",
                                      p_adjust_method = "BH",
                                      exact_permutation = FALSE,
                                      include_effect_size = FALSE,
-                                     pair_id = NULL) {
+                                     pair_id = NULL,
+                                     sample_metadata = NULL, design_formula = NULL,
+                                     max_permutations = 100000L) {
   score_mat <- .validate_feature_matrix(score_mat, "score_mat")
   group <- .align_sample_vector(group, colnames(score_mat), "group")
   if (!is.null(pair_id)) {
@@ -121,6 +235,25 @@ pathway_group_comparison <- function(score_mat, group, group_levels = NULL,
   }
   group <- factor(group, levels = group_levels %||% unique(group))
   if (anyNA(group)) stop("`group` contains values absent from `group_levels`.")
+  if (xor(is.null(sample_metadata), is.null(design_formula))) {
+    stop("Supply both `sample_metadata` and `design_formula` to use a score-level model.")
+  }
+  if (!is.null(design_formula)) {
+    if (isTRUE(exact_permutation) || isTRUE(include_effect_size)) {
+      stop("Score-level models report adjusted score effects; raw-score exact permutations and standardized effects cannot be combined with covariate adjustment.")
+    }
+    if (!identical(method, "t.test")) stop("Score-level models use an ordinary linear-model t test, not a rank test.")
+    return(.pathway_model_comparison(score_mat, group, comparisons, sample_metadata,
+      design_formula, pair_id, p_adjust_method))
+  }
+  if (isTRUE(exact_permutation) && (length(max_permutations) != 1L ||
+      !is.finite(max_permutations) || max_permutations < 1 || max_permutations != floor(max_permutations))) {
+    stop("`max_permutations` must be one positive integer.")
+  }
+  if (!is.null(pair_id)) {
+    pair_comparisons <- comparisons %||% utils::combn(levels(group), 2L, simplify = FALSE)
+    for (pair in pair_comparisons) .pathway_pair_indices(group, pair_id, pair[1], pair[2])
+  }
   long <- do.call(rbind, lapply(rownames(score_mat), function(pw) {
     df <- data.frame(Pathway = pw, sample = colnames(score_mat),
                      score = as.numeric(score_mat[pw, ]),
@@ -153,8 +286,13 @@ pathway_group_comparison <- function(score_mat, group, group_levels = NULL,
       pw <- out$Pathway[[i]]
       g1 <- out$group1[[i]]
       g2 <- out$group2[[i]]
-      x1 <- as.numeric(score_mat[pw, group == g1])
-      x2 <- as.numeric(score_mat[pw, group == g2])
+      if (is.null(pair_id)) {
+        x1 <- as.numeric(score_mat[pw, group == g1])
+        x2 <- as.numeric(score_mat[pw, group == g2])
+      } else {
+        pairs <- .pathway_pair_indices(group, pair_id, g1, g2)
+        x1 <- as.numeric(score_mat[pw, pairs$a]); x2 <- as.numeric(score_mat[pw, pairs$b])
+      }
       n1 <- length(x1); n2 <- length(x2)
       sd1 <- if (n1 > 1) stats::sd(x1) else NA_real_
       sd2 <- if (n2 > 1) stats::sd(x2) else NA_real_
@@ -165,35 +303,56 @@ pathway_group_comparison <- function(score_mat, group, group_levels = NULL,
       } else {
         NA_real_
       }
-      cohen_d <- if (is.finite(pooled_sd) && pooled_sd > 0) (mean(x2) - mean(x1)) / pooled_sd else NA_real_
-      correction <- if ((n1 + n2) > 3) 1 - 3 / (4 * (n1 + n2) - 9) else NA_real_
+      sd_difference <- if (!is.null(pair_id)) stats::sd(x2 - x1) else NA_real_
+      effect_sd <- if (is.null(pair_id)) pooled_sd else sd_difference
+      effect_df <- if (is.null(pair_id)) n1 + n2 - 2L else n1 - 1L
+      cohen_d <- if (is.finite(effect_sd) && effect_sd > 0) (mean(x2) - mean(x1)) / effect_sd else NA_real_
+      correction <- if (effect_df > 1L) exp(lgamma(effect_df / 2) -
+        log(effect_df / 2) / 2 - lgamma((effect_df - 1) / 2)) else NA_real_
       hedges_g <- cohen_d * correction
 
       perm_p <- NA_real_
       n_perm <- NA_integer_
       if (isTRUE(exact_permutation)) {
-        values <- c(x1, x2)
-        assignments <- utils::combn(seq_along(values), n2)
-        perm_delta <- apply(assignments, 2, function(idx2) {
-          mean(values[idx2]) - mean(values[-idx2])
-        })
+        log_count <- if (is.null(pair_id)) lchoose(n1 + n2, n2) else n1 * log(2)
+        if (log_count > log(max_permutations) + sqrt(.Machine$double.eps)) {
+          stop("Exact permutation space exceeds max_permutations = ", max_permutations,
+               "; reduce the sample set or use a prespecified alternative inference method.")
+        }
+        if (is.null(pair_id)) {
+          values <- c(x1, x2)
+          # Enumerate the smaller group to bound memory as well as row count.
+          assignments <- utils::combn(seq_along(values), min(n1, n2))
+          selected_sum <- colSums(matrix(values[assignments], nrow = min(n1, n2)))
+          perm_delta <- if (n2 <= n1) selected_sum / n2 - (sum(values) - selected_sum) / n1 else
+            (sum(values) - selected_sum) / n2 - selected_sum / n1
+          n_perm <- ncol(assignments)
+        } else {
+          signs <- as.matrix(expand.grid(rep(list(c(-1, 1)), n1)))
+          perm_delta <- drop(signs %*% (x2 - x1)) / n1
+          n_perm <- nrow(signs)
+        }
         observed <- mean(x2) - mean(x1)
         tolerance <- sqrt(.Machine$double.eps)
         perm_p <- mean(abs(perm_delta) + tolerance >= abs(observed))
-        n_perm <- ncol(assignments)
       }
       data.frame(n1 = n1, n2 = n2, sd1 = sd1, sd2 = sd2,
-                 hedges_g = hedges_g, p.permutation = perm_p,
-                 permutation_count = n_perm)
+                 hedges_g = hedges_g, effect_size_df = effect_df,
+                 effect_size_definition = if (is.null(pair_id)) "hedges_g_pooled_sd" else "hedges_gz_within_pair_sd",
+                 sd_difference = sd_difference,
+                 n_pairs = if (is.null(pair_id)) NA_integer_ else n1,
+                 p.permutation = perm_p, permutation_count = n_perm,
+                 permutation_scheme = if (is.null(pair_id)) "independent_group_labels" else "within_pair_sign_flips")
     })
     robust <- dplyr::bind_rows(robust_rows)
     out <- cbind(out, robust)
     if (isTRUE(exact_permutation)) {
       out$p.permutation.adj <- stats::p.adjust(out$p.permutation, method = p_adjust_method)
     }
-    keep <- c(keep, "n1", "n2", "sd1", "sd2", "hedges_g")
+    keep <- c(keep, "n1", "n2", "sd1", "sd2", "hedges_g", "effect_size_df",
+              "effect_size_definition", "sd_difference", "n_pairs")
     if (isTRUE(exact_permutation)) {
-      keep <- c(keep, "p.permutation", "p.permutation.adj", "permutation_count")
+      keep <- c(keep, "p.permutation", "p.permutation.adj", "permutation_count", "permutation_scheme")
     }
   }
   out[, keep]

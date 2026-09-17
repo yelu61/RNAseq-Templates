@@ -1,0 +1,2 @@
+"dataset","design","contrast","input_genes","retained_genes","samples","prefilter","alpha","shrinkage","elapsed_seconds","agreement_passed"
+"pasilla","~ type + condition","treated - untreated",14599,8148,7,"count >=10 in >= smallest condition sample size",0.05,"ashr",1.95099999999999,TRUE

@@ -13,6 +13,11 @@ general_stage_code <- list(
     preprocess_summary_rows[["after_biotype_filter"]] <- data.frame(step = "after_biotype_filter_rows", value = nrow(rawcount))
 
     count_col_names <- detect_count_columns(rawcount, GENE_NAME_COL, COUNT_COLS)
+    if (!is.null(SAMPLE_METADATA_FILE)) {
+      read_sample_metadata(SAMPLE_METADATA_FILE, count_col_names, SAMPLE_ID_COLUMN,
+                           required_columns = "condition")
+      SAMPLE_NAMES <- setNames(count_col_names, count_col_names)
+    }
     validate_sample_design(SAMPLE_NAMES, GROUPS, GROUP_LEVELS, COMPARISONS, count_col_names)
 
     countData <- build_count_matrix(rawcount, GENE_NAME_COL, count_col_names, SAMPLE_NAMES,
@@ -22,24 +27,26 @@ general_stage_code <- list(
     plot_count_distribution_pdf(countData_before_gene_filter, "./3-Visualization/Raw_count_distribution_boxplot.pdf")
     preprocess_summary_rows[["after_gene_symbol_dedup"]] <- data.frame(step = "after_gene_symbol_dedup_rows", value = nrow(countData))
 
-    # colData, QC, optional exclusion, low-count filter
-    if (!is.null(PAIR_ID)) {
-      validate_paired_design(SAMPLE_NAMES, GROUPS, PAIR_ID, GROUP_LEVELS)
-      colData <- make_paired_col_data(SAMPLE_NAMES, GROUPS, GROUP_LEVELS, PAIR_ID)
-      DESIGN_FORMULA <- update(DESIGN_FORMULA, ~ pair_id + .)
-      group <- colData$condition
-      cat("Paired design enabled:", deparse(DESIGN_FORMULA), "\n")
+    # One sample table feeds the model and every downstream score/figure.
+    if (!is.null(SAMPLE_METADATA_FILE)) {
+      colData <- read_sample_metadata(SAMPLE_METADATA_FILE, colnames(countData), SAMPLE_ID_COLUMN,
+                                     required_columns = "condition")
+      colData$sample <- rownames(colData)
+      for (field in setdiff(names(colData), c("sample", SAMPLE_ID_COLUMN))) {
+        if (is.character(colData[[field]])) colData[[field]] <- factor(colData[[field]])
+      }
+      colData$condition <- factor(colData$condition, levels = GROUP_LEVELS)
     } else {
-      group <- factor(GROUPS, levels = GROUP_LEVELS)
       colData <- make_col_data(countData, SAMPLE_NAMES, GROUPS, GROUP_LEVELS)
-    }
-
-    # Batch covariate: surface diagnostics, and close the loop by writing batch into
-    # colData so a batch-aware DESIGN_FORMULA (e.g. ~ batch + condition) actually resolves.
-    if (!is.null(BATCH_VECTOR)) {
-      validate_batch_design(BATCH_VECTOR, DESIGN_FORMULA, SAMPLE_NAMES)
+      if (!is.null(PAIR_ID)) colData$pair_id <- factor(align_to_sample_order(PAIR_ID, colnames(countData), "PAIR_ID"))
       colData <- add_batch_col(colData, BATCH_VECTOR)
     }
+    if ("pair_id" %in% names(colData)) {
+      DESIGN_FORMULA <- update(DESIGN_FORMULA, ~ pair_id + .)
+      cat("Paired design enabled:", deparse(DESIGN_FORMULA), "\n")
+    }
+    group <- colData$condition
+    if (!is.null(BATCH_VECTOR)) validate_batch_design(BATCH_VECTOR, DESIGN_FORMULA, SAMPLE_NAMES)
 
     sample_qc <- calculate_sample_qc(countData, colData, group_col = "condition")
     sample_qc <- flag_sample_qc(sample_qc,
@@ -75,6 +82,7 @@ general_stage_code <- list(
         if (!setequal(a, b) || length(a) < 2) stop("Incomplete paired comparison after exclusion: ", paste(pair, collapse = " vs "))
       }
     }
+    write_design_contract(colData, DESIGN_FORMULA, COMPARISONS)
     filter_res <- filter_low_count_genes(countData, group, MIN_COUNT)
     countData <- filter_res$count_data
     min_replicates <- filter_res$min_replicates
@@ -108,8 +116,7 @@ general_stage_code <- list(
     plot_sample_distance_pdf(vsd, "./3-Visualization/Sample_distance_heatmap.pdf")
 
     write.csv(data.frame(gene_name = rownames(vsd_mat), vsd_mat, check.names = FALSE), "./1-DEG/vsd_matrix.csv", row.names = FALSE)
-    write.csv(data.frame(sample = rownames(colData), as.data.frame(colData), check.names = FALSE),
-              "./1-DEG/colData.csv", row.names = FALSE)
+    write.csv(as.data.frame(colData), "./1-DEG/colData.csv", row.names = FALSE)
     save(rawcount, countData_before_gene_filter, countData, group, colData, sample_qc,
          retention_df, preprocessing_summary, dds, vsd, vsd_mat, file = "./1-DEG/step0-input.Rdata")
   }),
@@ -384,21 +391,18 @@ general_stage_code <- list(
         gsva_scores_df <- as.data.frame(gsva_scores)
         write.csv(gsva_scores_df, "./2-GSEA/GSVA_scores.csv")
 
-        # Machine-readable per-comparison GSVA statistics (p + BH p.adj + direction),
-        # so pathway-level claims do not rest on group means / boxplot stars alone.
-        # Paired designs pass pair_id through so tests stay paired; batch is not
-        # modelled by these secondary tests (the DEG model handles it).
-        if (!is.null(BATCH_VECTOR)) {
-          warning("GSVA group comparisons use pairwise tests that do not model batch; ",
-                  "interpret alongside the batch-adjusted DEG results.")
-        }
+        # Additional covariates use the same additive design as the count model.
+        # With condition/pair alone, preserve the configured pairwise test.
+        score_design <- if (length(setdiff(formula_term_labels(DESIGN_FORMULA), c("condition", "pair_id")))) DESIGN_FORMULA else NULL
         gsva_pair_id <- if (!is.null(PAIR_ID)) as.character(colData[colnames(gsva_scores_df), "pair_id"]) else NULL
         gsva_comp_pairs <- lapply(COMPARISONS, function(cp) c(cp[3], cp[2]))  # c(control, treat)
         gsva_stats <- pathway_group_comparison(gsva_scores,
                                    group = as.character(colData[colnames(gsva_scores_df), "condition"]),
                                    group_levels = GROUP_LEVELS, comparisons = gsva_comp_pairs,
                                    method = PAIRWISE_TEST_METHOD, p_adjust_method = PAIRWISE_P_ADJUST_METHOD,
-                                   pair_id = gsva_pair_id)
+                                   pair_id = gsva_pair_id,
+                                   sample_metadata = if (!is.null(score_design)) as.data.frame(colData) else NULL,
+                                   design_formula = score_design)
         if (!is.null(gsva_stats) && nrow(gsva_stats) > 0) {
           write.csv(gsva_stats, "./2-GSEA/GSVA_group_comparison.csv", row.names = FALSE)
         }
@@ -486,12 +490,18 @@ general_stage_code <- list(
       }
     }
 
-    if (!is.null(BATCH_VECTOR) && length(KEY_GENES) > 0) {
-      warning("Single-gene plot statistics are pairwise tests that do not model batch; ",
-              "interpret alongside the batch-adjusted DEG results.")
-    }
     single_gene_dir <- "./3-Visualization/SingleGene"
     dir.create(single_gene_dir, showWarnings = FALSE, recursive = TRUE)
+    found_genes <- intersect(KEY_GENES, rownames(vsd_mat))
+    score_design <- if (length(setdiff(formula_term_labels(DESIGN_FORMULA), c("condition", "pair_id")))) DESIGN_FORMULA else NULL
+    single_gene_stats <- if (length(found_genes)) pathway_group_comparison(
+      vsd_mat[found_genes, , drop = FALSE], group = as.character(colData$condition),
+      group_levels = GROUP_LEVELS, comparisons = comparison_pairs,
+      method = PAIRWISE_TEST_METHOD, p_adjust_method = PAIRWISE_P_ADJUST_METHOD,
+      pair_id = if (!is.null(PAIR_ID)) as.character(colData$pair_id) else NULL,
+      sample_metadata = if (!is.null(score_design)) as.data.frame(colData) else NULL,
+      design_formula = score_design) else data.frame()
+    write.csv(single_gene_stats, file.path(single_gene_dir, "single_gene_statistics.csv"), row.names = FALSE)
     plot_gene_expression <- function(gene_name, vsd_mat_obj, dds_obj) {
       if (!gene_name %in% rownames(vsd_mat_obj)) return(NULL)
       plot_data <- data.frame(
@@ -508,7 +518,8 @@ general_stage_code <- list(
                              title = gene_name, ylab = "VST Expression", group_colors = group_colors,
                              filename = file.path(single_gene_dir, paste0("DEG_barplot_", safe_plot_name(gene_name), ".pdf")),
                              width = 5.5, height = 6, y_from_zero = TRUE,
-                             pair_col = if (!is.null(PAIR_ID)) "pair" else NULL)
+                             pair_col = if (!is.null(PAIR_ID)) "pair" else NULL,
+                             stat_table = single_gene_stats[single_gene_stats$Pathway == gene_name, , drop = FALSE])
     }
     found_genes <- intersect(KEY_GENES, rownames(vsd_mat))
     write.csv(data.frame(gene = found_genes), file.path(single_gene_dir, "key_genes_plotted.csv"), row.names = FALSE)
@@ -527,12 +538,20 @@ general_stage_code <- list(
           pvalue_column = threshold_p_column(th, DEG_PVALUE_COLUMN), lfc_column = DEG_LFC_COLUMN,
           direction = direction)
         status <- if (length(sets) < 2) "not_applicable" else if (!length(unique(unlist(sets)))) "empty" else "completed"
-        if (status == "completed") {
-          prefix <- file.path(tier_dir, paste0("DEG_overlap_", direction))
-          plot_deg_upset_pdf(sets, paste0(prefix, "_upset.pdf"), title = paste("DEG overlap", tier, direction))
-          plot_deg_overlap_heatmap_pdf(sets, paste0(prefix, "_jaccard.pdf"), title = paste(tier, direction))
+        prefix <- file.path(tier_dir, paste0("DEG_overlap_", direction))
+        if (length(sets) >= 2) {
           write.csv(data.frame(gene = extract_intersection_genes(sets, mode = "all")),
             paste0(prefix, "_common_genes.csv"), row.names = FALSE)
+          write.csv(data.frame(comparison = names(sets), genes = lengths(sets)),
+            paste0(prefix, "_set_sizes.csv"), row.names = FALSE)
+        }
+        if (status == "completed") {
+          visible_sets <- sets[lengths(sets) > 0]
+          if (length(visible_sets) >= 2) {
+            plot_deg_upset_pdf(visible_sets, paste0(prefix, "_upset.pdf"),
+              title = paste("DEG overlap", tier, direction, "(non-empty sets; see set_sizes.csv)"))
+          }
+          plot_deg_overlap_heatmap_pdf(sets, paste0(prefix, "_jaccard.pdf"), title = paste(tier, direction))
         }
         record_general_job("overlap", threshold = tier, artifact = direction, status = status,
           reason = if (status == "not_applicable") "Fewer than two comparisons" else "")
@@ -553,12 +572,15 @@ general_stage_code <- list(
         intersect(c("gene_id", "Geneid", GENE_NAME_COL), names(tme_raw))[1]
       }
       tme_count_cols <- detect_count_columns(tme_raw, GENE_NAME_COL, COUNT_COLS)
-      tme_count_cols <- tme_count_cols[match(colnames(countData), SAMPLE_NAMES)]
+      tme_count_cols <- if (!is.null(names(SAMPLE_NAMES))) {
+        names(SAMPLE_NAMES)[match(colnames(countData), unname(SAMPLE_NAMES))]
+      } else tme_count_cols[match(colnames(countData), SAMPLE_NAMES)]
       expr_tpm <- build_tme_tpm(
         tme_raw, gene_column = tme_id_col, count_columns = tme_count_cols,
         sample_names = colnames(countData), length_column = TME_GENE_LENGTH_COLUMN,
         start_column = TME_GENE_START_COL, end_column = TME_GENE_END_COL,
-        length_unit = TME_GENE_LENGTH_UNIT
+        length_unit = TME_GENE_LENGTH_UNIT,
+        allow_interval_length = if (exists("TME_ALLOW_INTERVAL_LENGTH")) isTRUE(TME_ALLOW_INTERVAL_LENGTH) else FALSE
       )
       write.csv(data.frame(gene_id = rownames(expr_tpm), expr_tpm, check.names = FALSE),
                 file.path(tme_outdir, "TPM_matrix.csv"), row.names = FALSE)
@@ -577,6 +599,25 @@ general_stage_code <- list(
       add_tme_pair <- function(x) {
         if (!is.null(tme_pair_col)) x$pair <- as.character(colData[x$sample, "pair_id"])
         x
+      }
+
+      # Save one globally adjusted table per method; every related figure reads it.
+      tme_statistics <- function(values, value_col, facet_col, outfile) {
+        if (anyDuplicated(values[, c("sample", facet_col)])) stop("Duplicate TME sample/feature scores.")
+        score_names <- unique(as.character(values[[facet_col]]))
+        scores <- matrix(NA_real_, length(score_names), nrow(colData),
+          dimnames = list(score_names, rownames(colData)))
+        scores[cbind(match(values[[facet_col]], score_names), match(values$sample, colnames(scores)))] <- values[[value_col]]
+        score_design <- if (length(setdiff(formula_term_labels(DESIGN_FORMULA), c("condition", "pair_id")))) DESIGN_FORMULA else NULL
+        tab <- pathway_group_comparison(scores, group = as.character(colData$condition),
+          group_levels = GROUP_LEVELS, comparisons = comparison_pairs,
+          method = PAIRWISE_TEST_METHOD, p_adjust_method = PAIRWISE_P_ADJUST_METHOD,
+          pair_id = if (!is.null(PAIR_ID)) as.character(colData$pair_id) else NULL,
+          sample_metadata = if (!is.null(score_design)) as.data.frame(colData) else NULL,
+          design_formula = score_design)
+        tab[[facet_col]] <- tab$Pathway
+        write.csv(tab, outfile, row.names = FALSE)
+        tab
       }
 
       # ---- Native ESTIMATE ----
@@ -599,19 +640,38 @@ general_stage_code <- list(
         estimate_scores$name <- rownames(estimate_scores)
         estimate_scores <- estimate_scores[, c("name", score_rows), drop = FALSE]
         write.csv(estimate_scores, file.path(tme_outdir, "ESTIMATE_scores.csv"), row.names = FALSE)
+        record_general_job("tme", artifact = "ESTIMATE", status = if (nrow(estimate_scores)) "completed" else "empty",
+          reason = if (nrow(estimate_scores)) "Native ESTIMATE scores saved" else "No sample scores returned")
         cat("ESTIMATE scores saved.\n")
+      } else {
+        record_general_job("tme", artifact = "ESTIMATE", status = "disabled", reason = "RUN_TME_ESTIMATE is FALSE")
       }
 
       # ---- IOBR multi-algorithm deconvolution ----
       iobr_results <- list()
-      if (isTRUE(RUN_TME_IOBR)) {
-        iobr_results <- run_iobr_deconvolution(expr_tme, methods = TME_IOBR_METHODS,
-                                               perm = TME_IOBR_PERM, arrays = FALSE, id_column = "sample")
-        missing_methods <- setdiff(TME_IOBR_METHODS, names(iobr_results))
-        if (length(missing_methods)) stop("Requested IOBR methods failed: ", paste(missing_methods, collapse = ", "))
+      requested_iobr_methods <- if (exists("TME_IOBR_METHODS")) unique(TME_IOBR_METHODS) else character()
+      if (isTRUE(RUN_TME_IOBR) && length(requested_iobr_methods)) {
+        iobr_results <- tryCatch(run_iobr_deconvolution(expr_tme, methods = requested_iobr_methods,
+          perm = TME_IOBR_PERM, arrays = FALSE, id_column = "sample"), error = identity)
+        if (inherits(iobr_results, "error")) {
+          for (method in requested_iobr_methods) record_general_job("tme", artifact = paste0("IOBR_", method),
+            status = "failed", reason = conditionMessage(iobr_results))
+          stop(iobr_results)
+        }
+        missing_methods <- setdiff(requested_iobr_methods, names(iobr_results))
+        if (length(missing_methods)) {
+          for (method in missing_methods) record_general_job("tme", artifact = paste0("IOBR_", method),
+            status = "failed", reason = "Requested IOBR method returned no result")
+          stop("Requested IOBR methods failed: ", paste(missing_methods, collapse = ", "))
+        }
+        iobr_results <- iobr_results[intersect(requested_iobr_methods, names(iobr_results))]
         for (method in names(iobr_results)) {
           write.csv(iobr_results[[method]], file.path(tme_outdir, paste0("IOBR_", method, ".csv")), row.names = FALSE)
         }
+        empty_methods <- names(iobr_results)[vapply(iobr_results, function(x) is.null(x) || nrow(x) == 0L, logical(1))]
+        for (method in empty_methods) record_general_job("tme", artifact = paste0("IOBR_", method),
+          status = "empty", reason = "Method returned an empty sample score table")
+        iobr_results <- iobr_results[setdiff(names(iobr_results), empty_methods)]
         if (length(iobr_results) >= 2) {
           write.csv(combine_tme_results(iobr_results, id_column = "sample"),
                     file.path(tme_outdir, "IOBR_TME_combined.csv"), row.names = FALSE)
@@ -620,48 +680,85 @@ general_stage_code <- list(
         if ("estimate" %in% names(iobr_results)) {
           est_long <- melt_estimate_scores(iobr_results[["estimate"]], id_column = "sample",
                                            group_df = group_df_for_plot, sample_col = "sample", group_col = "condition")
-          est_long <- add_tme_pair(est_long)
-          plot_group_boxplot_pdf(est_long, value_col = "score", facet_col = "score_type", group_col = "condition",
-                                    filename = file.path(tme_outdir, "IOBR_ESTIMATE_scores_boxplot.pdf"),
-                                    title = "ESTIMATE Scores by Group", group_colors = group_colors,
-                                    comparisons = comparison_pairs, method = PAIRWISE_TEST_METHOD,
-                                    p_adjust_method = PAIRWISE_P_ADJUST_METHOD, pair_col = tme_pair_col)
-          for (score_type in unique(est_long$score_type)) {
-            plot_group_boxplot_pdf(est_long[est_long$score_type == score_type, ],
-              value_col = "score", group_col = "condition", comparisons = comparison_pairs,
-              method = PAIRWISE_TEST_METHOD, p_adjust_method = PAIRWISE_P_ADJUST_METHOD, pair_col = tme_pair_col,
-              title = score_type, group_colors = group_colors,
-              filename = file.path(tme_outdir, paste0("IOBR_ESTIMATE_", safe_plot_name(score_type), ".pdf")))
+          if (!is.null(est_long) && nrow(est_long)) {
+            est_long <- add_tme_pair(est_long)
+            est_stats <- tme_statistics(est_long, "score", "score_type", file.path(tme_outdir, "IOBR_ESTIMATE_statistics.csv"))
+            plot_group_boxplot_pdf(est_long, value_col = "score", facet_col = "score_type", group_col = "condition",
+                                      filename = file.path(tme_outdir, "IOBR_ESTIMATE_scores_boxplot.pdf"),
+                                      title = "ESTIMATE Scores by Group", group_colors = group_colors,
+                                      comparisons = comparison_pairs, method = PAIRWISE_TEST_METHOD,
+                                      p_adjust_method = PAIRWISE_P_ADJUST_METHOD, pair_col = tme_pair_col, stat_table = est_stats)
+            for (score_type in unique(est_long$score_type)) {
+              plot_group_boxplot_pdf(est_long[est_long$score_type == score_type, ],
+                value_col = "score", group_col = "condition", comparisons = comparison_pairs,
+                method = PAIRWISE_TEST_METHOD, p_adjust_method = PAIRWISE_P_ADJUST_METHOD, pair_col = tme_pair_col,
+                stat_table = est_stats[est_stats$score_type == score_type, , drop = FALSE],
+                title = score_type, group_colors = group_colors,
+                filename = file.path(tme_outdir, paste0("IOBR_ESTIMATE_", safe_plot_name(score_type), ".pdf")))
+            }
+            plot_tme_heatmap_pdf(iobr_results[["estimate"]], tme_meta, group_col = "condition",
+                                 sample_col = "sample", group_colors = group_colors,
+                                 filename = file.path(tme_outdir, "IOBR_ESTIMATE_heatmap.pdf"), title = "IOBR ESTIMATE Scores")
+            record_general_job("tme", artifact = "IOBR_estimate", status = "completed",
+              reason = "Scores, group statistics and figures saved")
+          } else {
+            record_general_job("tme", artifact = "IOBR_estimate", status = "not_applicable",
+              reason = "Result contains no recognized ESTIMATE score columns")
           }
-          plot_tme_heatmap_pdf(iobr_results[["estimate"]], tme_meta, group_col = "condition",
-                               sample_col = "sample", group_colors = group_colors,
-                               filename = file.path(tme_outdir, "IOBR_ESTIMATE_heatmap.pdf"), title = "IOBR ESTIMATE Scores")
         }
 
-        for (method_name in intersect(c("cibersort", "epic"), names(iobr_results))) {
+        for (method_name in setdiff(names(iobr_results), "estimate")) {
           method_label <- toupper(method_name)
-          method_long <- melt_tme_results(iobr_results[[method_name]], id_column = "sample",
-                                          group_df = group_df_for_plot, sample_col = "sample", group_col = "condition") |>
-            dplyr::filter(!grepl("P-value|Correlation|RMSE", .data$cell_type))
-          bar_size <- calc_tme_barplot_size(length(unique(method_long$sample)), length(unique(method_long$cell_type)))
+          value_columns <- setdiff(names(iobr_results[[method_name]]), "sample")
+          value_columns <- value_columns[!grepl("P[._ -]?value|Correlation|RMSE", value_columns, ignore.case = TRUE)]
+          if (!length(value_columns)) {
+            record_general_job("tme", artifact = paste0("IOBR_", method_name), status = "not_applicable",
+              reason = "Result contains no cell-type score columns after diagnostic columns are removed")
+            next
+          }
+          method_table <- iobr_results[[method_name]][, c("sample", value_columns), drop = FALSE]
+          method_long <- melt_tme_results(method_table, id_column = "sample",
+                                          group_df = group_df_for_plot, sample_col = "sample", group_col = "condition")
+          fraction_method <- method_name %in% c("cibersort", "epic")
+          value_col <- if (fraction_method) "fraction" else "score"
+          value_label <- if (fraction_method) "Cell fractions" else "Scores"
+          names(method_long)[names(method_long) == "fraction"] <- value_col
           box_size <- calc_tme_boxplot_size(length(unique(method_long$cell_type)))
           prefix <- file.path(tme_outdir, paste0("IOBR_", method_label))
-          plot_tme_barplot_pdf(method_long, group_col = "condition", sample_col = "sample",
-                               filename = paste0(prefix, "_barplot.pdf"), title = paste(method_label, "Cell Fractions"),
-                               width = bar_size["width"], height = bar_size["height"], group_colors = group_colors)
+          if (fraction_method) {
+            bar_size <- calc_tme_barplot_size(length(unique(method_long$sample)), length(unique(method_long$cell_type)))
+            plot_tme_barplot_pdf(method_long, group_col = "condition", sample_col = "sample",
+                                 filename = paste0(prefix, "_barplot.pdf"), title = paste(method_label, value_label),
+                                 width = bar_size["width"], height = bar_size["height"], group_colors = group_colors)
+          }
           method_long <- add_tme_pair(method_long)
-          plot_group_boxplot_pdf(method_long, group_col = "condition", value_col = "fraction", facet_col = "cell_type",
-                               filename = paste0(prefix, "_boxplot.pdf"), title = paste(method_label, "Cell Fractions by Group"),
+          method_stats <- tme_statistics(method_long, value_col, "cell_type", paste0(prefix, "_statistics.csv"))
+          plot_group_boxplot_pdf(method_long, group_col = "condition", value_col = value_col, facet_col = "cell_type",
+                               filename = paste0(prefix, "_boxplot.pdf"), title = paste(method_label, value_label, "by Group"),
+                               ylab = if (fraction_method) "Cell fraction" else "Score",
                                comparisons = comparison_pairs, method = PAIRWISE_TEST_METHOD,
-                               p_adjust_method = PAIRWISE_P_ADJUST_METHOD, pair_col = tme_pair_col,
+                               p_adjust_method = PAIRWISE_P_ADJUST_METHOD, pair_col = tme_pair_col, stat_table = method_stats,
                                width = box_size["width"], height = box_size["height"], group_colors = group_colors)
+          # Row scaling/clustering needs at least two nonconstant features.
+          heatmap_columns <- value_columns[vapply(method_table[value_columns], function(x) stats::sd(x) > 0, logical(1))]
+          if (length(heatmap_columns) >= 2L) {
+            plot_tme_heatmap_pdf(method_table[, c("sample", heatmap_columns), drop = FALSE], tme_meta,
+                                 group_col = "condition", sample_col = "sample", group_colors = group_colors,
+                                 filename = paste0(prefix, "_heatmap.pdf"),
+                                 title = paste(method_label, value_label, "(variable features; row scaled)"),
+                                 width = 10, height = max(5, 0.25 * length(heatmap_columns)))
+          } else {
+            record_general_job("tme", artifact = paste0("IOBR_", method_name, "_heatmap"), status = "not_applicable",
+              reason = "Fewer than two nonconstant cell-type features for row-scaled clustering")
+          }
+          record_general_job("tme", artifact = paste0("IOBR_", method_name), status = "completed",
+            reason = "Scores, group statistics and figures saved")
         }
-
-        if ("xcell" %in% names(iobr_results)) {
-          plot_tme_heatmap_pdf(iobr_results[["xcell"]], tme_meta, group_col = "condition",
-                               sample_col = "sample", group_colors = group_colors,
-                               filename = file.path(tme_outdir, "IOBR_xCell_heatmap.pdf"), title = "xCell Scores",
-                               width = 10, height = 12)
+      } else {
+        for (method in if (length(requested_iobr_methods)) paste0("IOBR_", requested_iobr_methods) else "IOBR") {
+          record_general_job("tme", artifact = method,
+            status = if (isTRUE(RUN_TME_IOBR)) "not_applicable" else "disabled",
+            reason = if (isTRUE(RUN_TME_IOBR)) "No IOBR methods configured" else "RUN_TME_IOBR is FALSE")
         }
       }
 
@@ -676,16 +773,23 @@ general_stage_code <- list(
           score_long <- score_df %>% pivot_longer(cols = names(gs), names_to = "signature", values_to = "score")
           score_long$condition <- factor(score_long$condition, levels = GROUP_LEVELS)
           score_long <- add_tme_pair(score_long)
+          immune_stats <- tme_statistics(score_long, "score", "signature", file.path(tme_outdir, "ssGSEA_statistics.csv"))
           plot_group_boxplot_pdf(score_long, value_col = "score", group_col = "condition", facet_col = "signature",
-                                 comparisons = comparison_pairs, pair_col = tme_pair_col,
+                                 comparisons = comparison_pairs, pair_col = tme_pair_col, stat_table = immune_stats,
                                  method = PAIRWISE_TEST_METHOD, p_adjust_method = PAIRWISE_P_ADJUST_METHOD,
                                  title = "ssGSEA Immune Signature Scores", ylab = "ssGSEA score",
                                  group_colors = group_colors,
                                  filename = file.path(tme_outdir, "ssGSEA_group_boxplot.pdf"), width = 12, height = 8)
+          record_general_job("tme", artifact = "ssGSEA", status = "completed",
+            reason = "Scores, group statistics and figures saved")
           cat("ssGSEA immune signature scores saved.\n")
         } else {
+          record_general_job("tme", artifact = "ssGSEA", status = "not_applicable",
+            reason = "No immune signature had at least two matched genes; see ssGSEA_signature_coverage.csv")
           cat("ssGSEA skipped: no immune signature had >= 2 matched genes.\n")
         }
+      } else {
+        record_general_job("tme", artifact = "ssGSEA", status = "disabled", reason = "RUN_TME_SSGSEA is FALSE")
       }
 
       cat("TME outputs written to", tme_outdir, "\n")
@@ -712,14 +816,16 @@ general_stage_code <- list(
         fit2 <- eBayes(contrasts.fit(lmFit(tf_activity_matrix, tf_design), contrast_mat))
         diff_tfs <- topTable(fit2, number = Inf, sort.by = "P")
         diff_tfs$TF <- rownames(diff_tfs)
-        diff_tfs$significance <- ifelse(diff_tfs$adj.P.Val < TF_P_CUTOFF & abs(diff_tfs$logFC) > TF_LFC_CUTOFF,
+        diff_tfs$activity_difference <- diff_tfs$logFC
+        diff_tfs$effect_unit <- "VIPER NES difference"
+        diff_tfs$significance <- ifelse(diff_tfs$adj.P.Val < TF_P_CUTOFF & abs(diff_tfs$logFC) > TF_ACTIVITY_DIFF_CUTOFF,
                                         ifelse(diff_tfs$logFC > 0, "Up", "Down"), "Not_Sig")
         tf_res_list[[comp_name]] <- diff_tfs
         write.csv(diff_tfs, paste0("./2-GSEA/TF_diff_activity_", comp_name, ".csv"), row.names = FALSE)
       }
 
       if (length(tf_res_list) > 0) {
-        top_tfs <- unique(unlist(lapply(tf_res_list, function(df) df %>% filter(adj.P.Val < TF_P_CUTOFF, abs(logFC) > TF_LFC_CUTOFF) %>% head(15) %>% pull(TF))))
+        top_tfs <- unique(unlist(lapply(tf_res_list, function(df) df %>% filter(adj.P.Val < TF_P_CUTOFF, abs(logFC) > TF_ACTIVITY_DIFF_CUTOFF) %>% head(15) %>% pull(TF))))
         if (length(top_tfs) > 0) {
           tf_heatmap_mat <- tf_activity_matrix[intersect(top_tfs, rownames(tf_activity_matrix)), ]
           plot_expression_heatmap_pdf(tf_heatmap_mat, filename = "./3-Visualization/TF_activity_heatmap.pdf",
@@ -731,14 +837,14 @@ general_stage_code <- list(
         }
         comp_name <- names(tf_res_list)[1]
         diff_tfs <- tf_res_list[[comp_name]]
-        top_tf <- rbind(diff_tfs %>% filter(adj.P.Val < TF_P_CUTOFF, logFC > TF_LFC_CUTOFF) %>% head(10),
-                        diff_tfs %>% filter(adj.P.Val < TF_P_CUTOFF, logFC < -TF_LFC_CUTOFF) %>% head(10))
+        top_tf <- rbind(diff_tfs %>% filter(adj.P.Val < TF_P_CUTOFF, logFC > TF_ACTIVITY_DIFF_CUTOFF) %>% head(10),
+                        diff_tfs %>% filter(adj.P.Val < TF_P_CUTOFF, logFC < -TF_ACTIVITY_DIFF_CUTOFF) %>% head(10))
         if (nrow(top_tf) > 0) {
-          top_tf$Regulation <- ifelse(top_tf$logFC > 0, "Up", "Down")
+          top_tf$Regulation <- ifelse(top_tf$logFC > 0, "UP", "DOWN")
           p_tf_bar <- ggplot(top_tf, aes(x = reorder(TF, logFC), y = logFC, fill = Regulation)) +
             geom_bar(stat = "identity", width = 0.7) + coord_flip() +
             scale_fill_manual(values = colors_direction) +
-            labs(title = paste("Top Differentially Active TFs -", comp_name), x = NULL, y = "Log2 Fold Change (TF Activity)") +
+            labs(title = paste("Top Differentially Active TFs -", comp_name), x = NULL, y = "TF activity difference (NES)") +
             theme_publication(base_size = 8) + theme(legend.position = "top")
           save_pdf_plot(
             p_tf_bar,
@@ -765,7 +871,8 @@ general_stage_code <- list(
       "   - Default-threshold p-value column: ", DEFAULT_DEG_PVALUE_COLUMN, "\n",
       "   - DEG log2FC column: ", DEG_LFC_COLUMN, "\n",
       "   - GSEA rank column: ", GSEA_RANK_COLUMN, "\n",
-      "   - Pairwise plot test: ", PAIRWISE_TEST_METHOD, " with ", PAIRWISE_P_ADJUST_METHOD, " adjustment\n",
+      "   - Secondary scores: configured pairwise test for condition/pair alone; otherwise additive model using the DEG design\n",
+      "   - Multiple testing: ", PAIRWISE_P_ADJUST_METHOD, " across features and requested comparisons within each score table\n",
       "   - Low-count filter: count >= ", MIN_COUNT, " in at least ", min_replicates, " samples\n",
       "   - Genes after filtering: ", nrow(countData), "\n\n",
       "2. Differential Expression Default Threshold: ", DEFAULT_THRESHOLD,
@@ -826,6 +933,9 @@ general_stage_code <- list(
       if (exists(obj, inherits = TRUE)) get(obj, inherits = TRUE) else NULL
     }), analysis_config_objects)
     manifest_inputs <- c(annotation_db = AnnotationDbi::dbfile(org_db))
+    if (!is.null(SAMPLE_METADATA_FILE)) manifest_inputs <- c(manifest_inputs, sample_metadata = SAMPLE_METADATA_FILE)
+    if (isTRUE(RUN_TME) && isTRUE(RUN_TME_SSGSEA)) manifest_inputs <- c(manifest_inputs,
+      immune_signatures = file.path(lib_dir, "resources", "charoentong_2017_table_s6.tsv"))
     for (field in c("GO_REFERENCE", "KEGG_REFERENCE")) {
       reference <- get(field)
       if (!is.null(reference)) {

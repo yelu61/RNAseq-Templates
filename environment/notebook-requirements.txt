@@ -1,0 +1,5 @@
+# Versions used for the local clean-kernel acceptance run.
+nbclient==0.9.0
+nbformat==5.9.2
+jupyter_client==8.6.0
+jupyter-core==5.5.0

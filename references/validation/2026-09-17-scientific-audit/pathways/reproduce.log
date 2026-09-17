@@ -1,0 +1,12 @@
+PAIRED_PERMUTATION
+   Pathway Comparison group1 group2 mean1 mean2 delta           p       p.adj
+1 PathwayA     B_vs_A      A      B   350 353.5   3.5 0.005933545 0.005933545
+  direction n1 n2      sd1      sd2   hedges_g p.permutation p.permutation.adj
+1        UP  6  6 187.0829 188.9537 0.01718306     0.8722944         0.8722944
+  permutation_count
+1               924
+Block-preserving exact p: 0.03125 ; assignments: 64 
+MISSING_ORA_CITATION: （无显著条目） 
+SCIENTIFIC_REVIEW_EMPTY_PASSES: TRUE 
+SCIENTIFIC_REVIEW_ONE_OF_TEN_PASSES: TRUE 
+R_VERSION: R version 4.6.1 (2026-06-24) 

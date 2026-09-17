@@ -196,7 +196,8 @@
     data.frame(source_path = character(), path = character(), module = character(), kind = character(), threshold = character(), stage = character())
   provenance <- c("workflow_status.csv", "workflow_jobs.csv", "run_manifest.csv", "run_inputs.csv", "run_runtime.csv",
                   "sessionInfo.txt", "Analysis_summary.txt", "report_validation.csv", "report_review_checklist.csv",
-                  "report_coverage_manifest.csv", "0-Config/analysis_config_used.R")
+                  "report_coverage_manifest.csv", "0-Config/analysis_config_used.R", "0-Config/sample_metadata_used.csv",
+    "0-Config/design_matrix.csv", "0-Config/contrast_weights.csv")
   provenance <- provenance[file.exists(file.path(run_dir, provenance))]
   invisible(lapply(file.path(run_dir, provenance), .delivery_files))
   mapped <- rbind(mapped, data.frame(source_path = provenance,

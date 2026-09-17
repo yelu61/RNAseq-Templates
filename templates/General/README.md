@@ -71,6 +71,22 @@ General 的在线 KEGG 参考未留存，因此不满足完整条件。`duplicat
 
 ## 可选分析开关(config.R)
 
+真实项目优先提供 `SAMPLE_METADATA_FILE`（CSV/TSV）和 `SAMPLE_ID_COLUMN`。
+表中 `sample`（或指定 ID 列）必须与计数矩阵列名精确对应，`condition` 必填；
+`pair_id`、`batch` 和其他协变量按样本 ID 对齐。该表存在时覆盖配置中的
+`SAMPLE_NAMES/GROUPS/PAIR_ID/BATCH_VECTOR`；样本名重命名应在交付输入前明确完成。
+例如 `DESIGN_FORMULA <- ~ batch + age + condition`。仅支持可估计的加性条件比较，
+缺变量、秩亏、没有残差自由度、交互项或变换项会停止，不能静默降级。
+`pair_id` 存在时进入配对设计；同组比较及重名比较无效。
+实际样本、设计矩阵和对比权重保存在 `0-Config/`。
+
+General 的 GSVA、单基因和 TME 统计：只有 condition/pair_id 时沿用配置的
+独立/配对检验；含其他协变量时采用相同加性设计的普通线性模型，保存效应、SE、
+95% CI、P 和校正 P。每份统计表的全部特征 × 指定比较构成校正家族，图读取该表。
+图中原始分组分布与经协变量调整的效应是不同的量，调整效应标签会注明。
+这些 VST/score 层面的统计是辅助解释，单基因主推断仍使用 counts 模型结果。
+RunReview 的新衍生分析也继承已保存设计；不改变原 run。
+
 | 开关 | 作用 | 依赖 |
 |---|---|---|
 | `RUN_ORA` / `RUN_GSEA` / `RUN_GSVA` | 分别控制 ORA、全排序 GSEA、自定义基因集评分 | 对应富集/评分依赖及参考 |
@@ -91,12 +107,27 @@ all/up/down、常规富集图、主题图、已启用的 compareCluster 和适�
 **TME 特别注意**：去卷积用 TPM，不能从 VST 还原。`RUN_TME=TRUE` 会重新读取全量原输入，保留最终纳入的样本，先用全部特征及匹配长度计算 TPM，再做 symbol/同源映射；DEG 和 biotype 过滤不再改变 TPM 分母。`TME_GENE_ID_COLUMN` 可指定唯一稳定 ID，默认优先 `gene_id/Geneid`，否则用 `GENE_NAME_COL`：
 - 有长度列 → 设 `TME_GENE_LENGTH_COLUMN <- "gene_length"`;
 - 优先使用与计数注释一致的外显子/feature 长度（如 featureCounts `Length`），不能把包含内含子的整个基因跨度直接当作同等长度。
-- 起止坐标仅在其定义符合计数量化单位时作为备用；需记录长度来源。
+- 默认要求 featureCounts `Length` 或显式指定的同等字段；指定字段缺失直接停止。
+  仅在起止坐标就是完整被计数区间时，明确设置
+  `TME_ALLOW_INTERVAL_LENGTH <- TRUE` 和 `TME_GENE_LENGTH_COLUMN <- NULL`。
+  普通 gene genomic span 不能使用此开关来替代 exon/feature 长度。
 - General 与专题 TME 现在共享映射流程：优先原表 symbol 注释，必要时做本物种 Ensembl→symbol；小鼠默认用本地 babelgene 转人源直系同源。IOBR 仍须验证方法参考缓存。
 - 显式设置 `TME_ORTHOLOG_CACHE` 可继续使用旧 biomaRt/缓存路径；缺失映射可能联网，失败时缓存降级会警告。固定此选择及缓存版本，避免两次分析使用不同映射来源。
 - General runner 默认 IOBR 方法为 `estimate/cibersort/epic/mcpcounter`；`xcell` 需要在线 biomaRt，只有在网络和参考库已验证时才显式加入。
 - 子开关 `RUN_TME_ESTIMATE` / `RUN_TME_IOBR` / `RUN_TME_SSGSEA` 可分别控制三个方法。
 - 导出的 `TME_gene_mapping.csv`、`TME_input_coverage.csv` 与 `ssGSEA_signature_coverage.csv` 记录转换来源和覆盖度。当前 ssGSEA 使用 `ssgseaParam()`；旧 v0.11.0 的同名结果实际为 GSVA，需新建 run 重算。General 不含本地 native CIBERSORT，需要人/鼠本地参考分支时使用专题 TME。
+- ssGSEA 默认签名已改为出版商原始 Charoentong 2017 Table S6 的 28 组、782 基因，
+  来源和校验和随 `RNAseq_lib/resources/` 分发。旧内置 marker panel 不等于原表，
+  迁移需要新建 run 重算依赖分数及比较，不能混用旧分数和新参考名称。
+
+TF 的效应阈值为 `TF_ACTIVITY_DIFF_CUTOFF`，单位是 VIPER NES 差值，
+不是 log2 fold change；旧 `TF_LFC_CUTOFF` 兼容读取并发出弃用提示。
+DEG 中 P/FDR 检验再加观测 fold-change 筛选是一种候选基因规则，
+不等同于对最小生物学效应阈值的正式假设检验。
+
+每个阶段运行前后都会校验输入、配置、后端和参考；任一改变必须创建新 run。
+报告必须等待全部相关阶段完成或明确跳过。版本固定与验证范围见
+[环境记录](../../environment/README.md)和[科学修复验收](../../references/SCIENTIFIC_REPAIR_2026-09-17.md)。
 
 HTML 报告的项目说明不要写进共享模板或已生成 HTML。首次运行时设 `SCAFFOLD_REPORT_INTERPRETATION <- TRUE`，再编辑 `report_interpretation/<section>.md`；这些文件会在重渲染时保留并嵌入相应章节。用 backend 中 `tools/render_report.R` 的绝对路径独立重渲染，并显式传入 `--primary-threshold=<实际默认层>`；工具默认 standard。完成 `report_review_checklist.csv` 后加 `--publish` 才能通过本地发布门禁，此选项不会部署到网上。
 

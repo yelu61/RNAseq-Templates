@@ -67,6 +67,19 @@ test_that("genes_for_enrichment splits genes correctly", {
   expect_equal(genes$down, "B")
 })
 
+test_that("DEG set intersections retain comparisons with zero selected genes", {
+  yes <- data.frame(gene_name = "G1", padj = .001, log2FoldChange = 2)
+  no <- transform(yes, padj = .8)
+  sets <- build_deg_gene_sets(list(A = yes, B = yes, C = no), .05, 1)
+  expect_identical(names(sets), c("A", "B", "C"))
+  expect_identical(sets$C, character())
+  expect_identical(extract_intersection_genes(sets), character())
+  expect_identical(extract_intersection_genes(sets, c("A", "B")), "G1")
+  empty <- build_deg_gene_sets(list(A = no, B = no), .05, 1)
+  expect_length(empty, 2L)
+  expect_identical(extract_intersection_genes(empty), character())
+})
+
 test_that("ranked_gene_list returns sorted named vector", {
   res <- data.frame(
     gene_name = c("A", "B", "C"),

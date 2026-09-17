@@ -45,7 +45,8 @@ detect_count_columns <- function(rawcount, gene_name_col, count_cols = NULL, ann
       "Gene", "gene_id", "gene_name", "gene_chr", "gene_start", "gene_end",
       "gene_strand", "gene_biotype", "gene_description", "external_gene_name",
       "hgnc_symbol", "chromosome_name", "start_position", "end_position",
-      "length", "gene_length", "gene_type"
+      "length", "gene_length", "gene_type",
+      "Geneid", "Chr", "Start", "End", "Strand", "Length"
     )
   }
 
@@ -96,7 +97,30 @@ align_to_sample_order <- function(value, sample_names, arg_name = "value") {
   aligned
 }
 
+validate_comparisons <- function(comparisons, group_levels = NULL) {
+  if (!is.list(comparisons) || !length(comparisons)) stop("COMPARISONS must be a non-empty list.")
+  for (comp in comparisons) {
+    if (!is.character(comp) || length(comp) != 3L || anyNA(comp) || any(!nzchar(comp))) {
+      stop("Each COMPARISONS entry must contain a name, numerator and denominator.")
+    }
+    if (identical(comp[[2]], comp[[3]])) stop("COMPARISONS cannot compare a group with itself: ", comp[[1]])
+  }
+  comparison_names <- vapply(comparisons, `[[`, character(1), 1L)
+  if (anyDuplicated(comparison_names)) stop("COMPARISONS names must be unique.")
+  if (!is.null(group_levels)) {
+    missing <- setdiff(unique(unlist(lapply(comparisons, function(x) x[2:3]))), group_levels)
+    if (length(missing)) stop("COMPARISONS contains group names not present in GROUP_LEVELS: ", paste(missing, collapse = ", "))
+  }
+  invisible(TRUE)
+}
+
 validate_sample_design <- function(sample_names, groups, group_levels, comparisons, count_col_names) {
+  if (anyNA(sample_names) || any(!nzchar(sample_names)) || anyDuplicated(sample_names)) {
+    stop("SAMPLE_NAMES must be unique and non-empty.")
+  }
+  if (anyNA(count_col_names) || any(!nzchar(count_col_names)) || anyDuplicated(count_col_names)) {
+    stop("Count column names must be unique and non-empty.")
+  }
   if (length(sample_names) != length(count_col_names)) {
     stop("SAMPLE_NAMES length (", length(sample_names), ") must equal count columns (", length(count_col_names), ").",
          "\nPlease check that SAMPLE_NAMES has one name for every sample column in your count table.")
@@ -121,11 +145,7 @@ validate_sample_design <- function(sample_names, groups, group_levels, compariso
     stop("GROUPS contains values not present in GROUP_LEVELS: ", paste(setdiff(unique(groups), group_levels), collapse = ", "),
          "\nPlease check that every value in GROUPS also appears in GROUP_LEVELS.")
   }
-  comparison_groups <- unique(unlist(lapply(comparisons, function(x) x[2:3])))
-  if (!all(comparison_groups %in% group_levels)) {
-    stop("COMPARISONS contains group names not present in GROUP_LEVELS: ", paste(setdiff(comparison_groups, group_levels), collapse = ", "),
-         "\nPlease check that the second and third values in each COMPARISONS entry match names in GROUP_LEVELS.")
-  }
+  validate_comparisons(comparisons, group_levels)
   invisible(TRUE)
 }
 
@@ -227,21 +247,18 @@ build_count_matrix <- function(rawcount, gene_name_col, count_col_names, sample_
 
   expression_cols <- setdiff(names(count_data), gene_name_col)
   count_data$mean_count_for_dedup <- rowMeans(count_data[, expression_cols, drop = FALSE])
+  # Use the same row selection for the matrix and its audit trail, including ties.
+  index <- order(-count_data$mean_count_for_dedup, seq_len(nrow(count_data)))
+  retained_index <- index[!duplicated(count_data[[gene_name_col]][index])]
   duplicated_symbols <- count_data[[gene_name_col]][duplicated(count_data[[gene_name_col]]) | duplicated(count_data[[gene_name_col]], fromLast = TRUE)]
   if (length(duplicated_symbols) > 0 && !is.null(duplicate_report_file)) {
     duplicate_report <- count_data[count_data[[gene_name_col]] %in% duplicated_symbols, c(gene_name_col, "mean_count_for_dedup", expression_cols), drop = FALSE]
-    duplicate_report$kept <- ave(
-      duplicate_report$mean_count_for_dedup,
-      duplicate_report[[gene_name_col]],
-      FUN = function(x) x == max(x, na.rm = TRUE)
-    )
+    duplicate_report$kept <- which(count_data[[gene_name_col]] %in% duplicated_symbols) %in% retained_index
     dir.create(dirname(duplicate_report_file), showWarnings = FALSE, recursive = TRUE)
     utils::write.csv(duplicate_report, duplicate_report_file, row.names = FALSE)
   }
 
-  index <- order(rowMeans(count_data[, expression_cols, drop = FALSE]), decreasing = TRUE)
-  count_data <- count_data[index, ]
-  count_data <- count_data[!duplicated(count_data[[gene_name_col]]), ]
+  count_data <- count_data[retained_index, ]
   rownames(count_data) <- count_data[[gene_name_col]]
   count_data[[gene_name_col]] <- NULL
   count_data$mean_count_for_dedup <- NULL

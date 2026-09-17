@@ -160,3 +160,26 @@ test_that("build_count_matrix stops when names(SAMPLE_NAMES) do not match count 
     "must match the count column names"
   )
 })
+
+test_that("comparison and sample identity errors fail before modelling", {
+  expect_error(validate_comparisons(list(c("same", "A", "A"))), "itself")
+  expect_error(validate_comparisons(list(c("x", "A", "B"), c("x", "B", "A"))), "unique")
+  expect_error(validate_comparisons(list(c("x", "A"))), "numerator")
+  expect_error(validate_sample_design(c("s", "s"), c("A", "B"), c("A", "B"),
+    list(c("x", "A", "B")), c("s1", "s2")), "unique")
+})
+
+test_that("standard featureCounts annotation columns cannot enter the sample matrix", {
+  x <- data.frame(Geneid = c("g1", "g2"), Chr = "chr1", Start = c(1, 100),
+    End = c(50, 150), Strand = "+", Length = c(50, 51), S1 = c(10, 20), S2 = c(30, 40))
+  expect_identical(detect_count_columns(x, "Geneid"), c("S1", "S2"))
+})
+
+test_that("duplicate audit identifies precisely the row retained when means tie", {
+  x <- data.frame(gene_name = c("X", "X", "Y"), S1 = c(100, 10, 50), S2 = c(10, 100, 50))
+  path <- tempfile(fileext = ".csv"); on.exit(unlink(path))
+  out <- build_count_matrix(x, "gene_name", c("S1", "S2"), c("S1", "S2"), path)
+  audit <- read.csv(path)
+  expect_identical(audit$kept, c(TRUE, FALSE))
+  expect_equal(unname(unlist(audit[audit$kept, c("S1", "S2")])), unname(unlist(out["X", ])))
+})

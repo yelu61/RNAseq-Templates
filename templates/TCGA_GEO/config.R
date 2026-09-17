@@ -60,6 +60,9 @@ DEG_PADJ_CUTOFF  <- 0.05
 GENES_FOR_SURVIVAL  <- c("MKI67")   # genes tested by median split + quartile split + Cox
 CLINICAL_VARS_FOR_KM <- c("ajcc_pathologic_stage")  # clinical vars for KM; numeric vars are median-split
 TIME_UNIT        <- "month"         # "day", "month", or "year"
+SURVIVAL_PATIENT_COL <- NULL        # NULL only for standard TCGA sample barcodes
+SURVIVAL_SELECTED_SAMPLES <- NULL   # explicitly select one eligible tumor sample per patient when needed
+SURVIVAL_ADDITIONAL_FOLLOWUP_COLS <- NULL # optional numeric follow-up-day columns, latest valid follow-up used
 
 # ---- 1.7 Output root -------------------------------------------------------------
 # "." = write the numbered run layout at the project root. Set to a path to nest

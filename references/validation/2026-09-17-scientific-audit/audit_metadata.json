@@ -1,0 +1,35 @@
+{
+  "date": "2026-09-17",
+  "repository": "/Users/luye/Library/Mobile Documents/com~apple~CloudDocs/Projects/RNAseq-Templates",
+  "head": "b28bc394e1c1ea30b8b984046826c0c5b3cada2e",
+  "review_only": true,
+  "skills_used": false,
+  "preexisting_worktree_change": "skills/README.md: canonical local clone path corrected; preserved",
+  "testthat": {
+    "pass": 1283,
+    "warnings": 3,
+    "fail": 0,
+    "skip": 0,
+    "seconds": 52.6
+  },
+  "notebook_validation": {
+    "notebooks": 10,
+    "library_R_files": 20
+  },
+  "integration_project": "/tmp/rnaseq-audit-20260917-integration-verified",
+  "executed_notebook_code_cells": 15,
+  "notebook_error_outputs": 0,
+  "notebook_png_outputs": 30,
+  "runtime_note": "Integration initially blocked by sandbox loopback port binding; fresh retry with approved local kernel access passed. First python on PATH lacked nbclient; existing Python 3.11 used without installation.",
+  "primary_reference_audit": {
+    "doi": "10.1016/j.celrep.2016.12.019",
+    "table": "S6",
+    "source_url": "https://ars.els-cdn.com/content/image/1-s2.0-S2211124716317090-mmc3.xlsx",
+    "md5": "8d2a95c9893f3fb96bfa1c39384dbee9",
+    "original_unique_genes": 782,
+    "template_unique_genes": 193,
+    "exactly_matching_signatures": 0,
+    "signatures": 28,
+    "gene_alias_normalization": false
+  }
+}

@@ -1,0 +1,15 @@
+
+'select()' returned 1:1 mapping between keys and columns
+
+'select()' returned 1:1 mapping between keys and columns
+Warning message:
+In calculate_qvalue(ora_res$pvalue) :
+  qvalue::qvalue() failed, returning NA for qvalue. Error: missing values and NaN's not allowed if 'na.rm' is FALSE
+ORA_STATUS: completed 
+           ID Description GeneRatio BgRatio RichFactor FoldEnrichment   zScore
+target target      target       8/8  20/100        0.4              5 5.868116
+             pvalue     p.adjust qvalue               geneID Count
+target 6.769382e-07 6.769382e-07     NA 14/12/9/11/2/1/13/10     8
+Independent hypergeometric p: 6.769382e-07 
+Absolute difference: 0 
+Result universe: 100 

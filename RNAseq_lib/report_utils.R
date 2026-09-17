@@ -380,9 +380,11 @@ validate_report_review <- function(checklist, require_signoff = TRUE) {
   required <- c("item_id", "review_item", "status", "reviewer", "reviewed_at", "notes")
   missing <- setdiff(required, colnames(checklist))
   if (length(missing)) stop("Report review checklist is missing columns: ", paste(missing, collapse = ", "))
-  if (anyDuplicated(checklist$item_id) || any(!nzchar(trimws(checklist$item_id)))) {
+  if (anyNA(checklist$item_id) || anyDuplicated(checklist$item_id) || any(!nzchar(trimws(checklist$item_id)))) {
     stop("Report review item_id values must be present and unique.")
   }
+  missing_items <- setdiff(report_review_items()$item_id, checklist$item_id)
+  if (length(missing_items)) stop("Report review checklist is missing required items: ", paste(missing_items, collapse = ", "))
   allowed <- c("pending", "approved", "not_applicable")
   if (any(!checklist$status %in% allowed)) stop("Report review checklist contains an unsupported status.")
   if (isTRUE(require_signoff)) {
@@ -542,6 +544,36 @@ list_report_figures <- function(dir, pattern = "\\.pdf$", base = dir) {
 read_csv_safe <- function(path, ...) {
   if (!file.exists(path)) return(NULL)
   tryCatch(utils::read.csv(path, stringsAsFactors = FALSE, ...), error = function(e) NULL)
+}
+
+# Read only exact ORA filenames for one comparison. SourceFile is relative to
+# gsea_dir; retaining it prevents top-term tables from losing their provenance.
+ora_report_terms <- function(gsea_dir, contrast, threshold = "standard", n = 6L) {
+  rows <- list()
+  for (database in c("GO", "KEGG")) {
+    for (direction in c("Both", "Up", "Down")) {
+      suffix <- if (direction == "Both") "" else paste0("_", toupper(direction))
+      filename <- paste0(database, "_ORA", suffix, "_", contrast, ".csv")
+      relative <- file.path(threshold, filename)
+      path <- file.path(gsea_dir, relative)
+      if (!file.exists(path)) next
+      df <- tryCatch(utils::read.csv(path, stringsAsFactors = FALSE, check.names = FALSE),
+        error = function(e) stop("ORA report source cannot be read: ", path, ": ", conditionMessage(e)))
+      if (!all(c("Description", "p.adjust") %in% names(df))) stop("ORA report source is missing Description/p.adjust: ", path)
+      if (!nrow(df)) next
+      if (!is.numeric(df$p.adjust) || any(!is.finite(df$p.adjust)) || any(df$p.adjust < 0 | df$p.adjust > 1)) {
+        stop("ORA report source has invalid adjusted P values: ", path)
+      }
+      df <- utils::head(df[order(df$p.adjust), , drop = FALSE], n)
+      rows[[length(rows) + 1L]] <- data.frame(Comparison = contrast, Ontology = database,
+        Direction = direction, Term = df$Description,
+        Count = if ("Count" %in% names(df)) df$Count else NA_integer_,
+        padj = signif(df$p.adjust, 3), SourceFile = relative, stringsAsFactors = FALSE)
+    }
+  }
+  if (!length(rows)) return(NULL)
+  out <- do.call(rbind, rows)
+  out[order(out$padj), , drop = FALSE]
 }
 
 # Report all saved rows, but rank only identifiable terms with finite statistics.

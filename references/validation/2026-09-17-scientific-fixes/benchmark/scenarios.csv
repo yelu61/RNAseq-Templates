@@ -1,0 +1,4 @@
+"scenario","control_n","treatment_n","design"
+"balanced",6,6,"~ condition"
+"unbalanced",8,4,"~ condition"
+"batch_adjusted",8,8,"~ batch + condition"

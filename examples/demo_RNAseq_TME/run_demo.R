@@ -50,6 +50,7 @@ config_lines <- c(
   paste0("META_FILE         <- ", q(file.path(demo_dir, "0-Data", "metadata.csv"))),
   'GENE_COLUMN        <- "gene_name"',
   "GENE_LENGTH_COLUMN <- NULL",
+  "ALLOW_INTERVAL_LENGTH <- TRUE", # synthetic features are contiguous intervals
   'GENE_LENGTH_UNIT   <- "bp"',
   'GENE_START_COL     <- "gene_start"',
   'GENE_END_COL       <- "gene_end"',

@@ -1,0 +1,22 @@
+
+Warning message:
+In gsea(geneList = geneList, gene_sets = geneSets, weight = weight,  :
+  For some pathways, in reality P-values are less than 1e-10. You can set the eps argument to zero for better estimation.
+GSEA_COMPLETE_NON_DEG_FILTERED_RANK: 200 
+                                           ID setSize input_overlap
+bottom                                 bottom      20            20
+top                                       top      20            20
+huge_raw_small_overlap huge_raw_small_overlap      21            21
+distributed                       distributed      20            20
+                       reference_size        NES       pvalue     p.adjust
+bottom                             20 -3.2290926 1.000000e-10 2.000000e-10
+top                                20  3.0572766 1.000000e-10 2.000000e-10
+huge_raw_small_overlap            621  2.2655192 8.767023e-06 1.168936e-05
+distributed                        20  0.8196724 7.362637e-01 7.362637e-01
+                         result_status
+bottom                     significant
+top                        significant
+huge_raw_small_overlap     significant
+distributed            not_significant
+BH max absolute deviation: 2.710505e-20 
+CLUSTERPROFILER: 4.20.0 

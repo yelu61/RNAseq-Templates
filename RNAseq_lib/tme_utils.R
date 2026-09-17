@@ -1,38 +1,45 @@
 # Tumor microenvironment (TME) deconvolution helpers for bulk RNA-seq templates.
 
-# Built-in pan-cancer immune cell signatures for ssGSEA (28 cell types), from
-# Charoentong et al., Cell Reports 2017 (PMID 28052254). Human gene symbols.
-# Used as the default `immune_gene_sets` in the TME deconvolution template.
-immune_gene_sets <- list(
-  "Activated B cell" = c("CCR6", "CD180", "CD19", "CD22", "CD38", "CD69", "CD79A", "CD79B", "CD83", "CR2", "FCER2", "FCRL1", "FCRL2", "FCRL5", "IGHD", "IGHM", "MS4A1", "PAX5", "TCL1A"),
-  "Activated CD4 T cell" = c("CCL5", "CCR6", "CD2", "CD28", "CD3D", "CD3E", "CD3G", "CD4", "CD40LG", "CD69", "ICOS", "IFNG", "IL2RA", "IL2RB", "ITK", "LCK", "LTA", "PTPRC", "TRAC", "TRBC1", "TRBC2", "ZAP70"),
-  "Activated CD8 T cell" = c("CCL5", "CD2", "CD3D", "CD3E", "CD3G", "CD69", "CD8A", "CD8B", "CST7", "CTSW", "EOMES", "FGFBP2", "GZMA", "GZMB", "GZMH", "GZMK", "GZMM", "IFNG", "KLRB1", "KLRC1", "KLRD1", "KLRK1", "NKG7", "PRF1", "TRAC", "ZAP70"),
-  "Activated dendritic cell" = c("CCR7", "CD1A", "CD1B", "CD1C", "CD1E", "CD207", "CD80", "CD83", "CD86", "CLEC9A", "CLEC10A", "FCER1A", "HLA-DPA1", "HLA-DPB1", "HLA-DQA1", "HLA-DQB1", "HLA-DRA", "HLA-DRB1", "LAMP3", "XCR1"),
-  "Central memory CD4 T cell" = c("CCR7", "CD27", "CD28", "CD3D", "CD3E", "CD4", "IL7R", "LTB", "SELL", "TCF7"),
-  "Central memory CD8 T cell" = c("CCR7", "CD27", "CD28", "CD3D", "CD3E", "CD8A", "CD8B", "IL7R", "LTB", "SELL", "TCF7"),
-  "Effector memory CD4 T cell" = c("CD3D", "CD3E", "CD4", "CXCR3", "GPR15", "ITGA4", "ITGB1", "KLRB1", "S100A4"),
-  "Effector memory CD8 T cell" = c("CD3D", "CD3E", "CD8A", "CD8B", "CCL5", "CXCR3", "EOMES", "GZMA", "GZMK", "KLRG1", "NKG7"),
-  "Eosinophil" = c("CCR3", "CLC", "IL5RA", "PRG2", "PRG3", "SIGLEC8"),
-  "Gamma delta T cell" = c("CCL5", "CD3D", "CD3E", "CD3G", "KLRC1", "KLRD1", "NKG7", "TRDC", "TRGC1", "TRGC2"),
-  "Immature B cell" = c("CD19", "CD22", "CD38", "CD72", "CD79A", "CD79B", "IGHD", "IGHM", "MS4A1", "TCL1A", "VPREB3"),
-  "Immature dendritic cell" = c("CD1A", "CD1B", "CD1C", "CD1E", "CD207", "CLEC10A", "FCER1A", "HLA-DPA1", "HLA-DQA1", "HLA-DRA"),
-  "MDSC" = c("ARG1", "CD14", "CD33", "CD34", "CXCR2", "FCGR3B", "IL13RA1", "ITGAM", "S100A8", "S100A9"),
-  "Macrophage" = c("C1QA", "C1QB", "C1QC", "CD14", "CD163", "CD68", "CD84", "CSF1R", "CYBB", "FCGR1A", "FCGR2A", "FCGR3A", "ITGAM", "MERTK", "MSR1"),
-  "Mast cell" = c("CPA3", "CTSG", "GATA2", "HDC", "HPGDS", "KIT", "MS4A2", "TPSAB1", "TPSB2"),
-  "Memory B cell" = c("AIM2", "CD19", "CD27", "CD38", "CD79A", "CD79B", "CR2", "MS4A1", "TNFRSF13B", "TNFRSF13C"),
-  "Monocyte" = c("CD14", "CD300E", "CD33", "CSF1R", "FCGR3A", "FCN1", "S100A12", "S100A8", "S100A9", "VCAN"),
-  "Natural killer T cell" = c("CD3D", "CD3E", "CD3G", "GZMB", "KLRB1", "KLRC1", "KLRD1", "NKG7", "PRF1", "TRAC", "ZBTB16"),
-  "Natural killer cell" = c("CD244", "FGFBP2", "GNLY", "KLRC1", "KLRD1", "KLRF1", "KLRK1", "NCR1", "NCR3", "NKG7", "PRF1", "XCL1", "XCL2"),
-  "Neutrophil" = c("CEACAM3", "CSF3R", "CXCR1", "CXCR2", "FCGR3B", "FPR1", "FPR2", "MPO", "S100A8", "S100A9"),
-  "NK CD56bright cell" = c("GZMK", "IL7R", "KLRC1", "NCAM1", "SELL", "XCL1"),
-  "NK CD56dim cell" = c("CD160", "CX3CR1", "FCGR3A", "FGFBP2", "GNLY", "GZMB", "KLRG1", "NKG7", "PRF1", "SPON2"),
-  "Plasmacytoid dendritic cell" = c("CLEC4C", "GZMB", "IL3RA", "IRF7", "LILRA4", "MZB1", "NRP1", "TLR7", "TLR9"),
-  "Regulatory T cell" = c("CCR4", "CCR8", "CD3D", "CD3E", "CD4", "CTLA4", "FOXP3", "IKZF2", "IL2RA", "TIGIT", "TNFRSF18", "TNFRSF4"),
-  "T follicular helper cell" = c("BCL6", "CD3D", "CD3E", "CD4", "CXCR5", "ICOS", "IL21", "PDCD1", "SH2D1A"),
-  "Type 1 T helper cell" = c("CCR5", "CD3D", "CD3E", "CD4", "CXCR3", "IFNG", "IL12RB2", "STAT1", "STAT4", "TBX21"),
-  "Type 17 T helper cell" = c("BATF", "CCR6", "CD3D", "CD3E", "CD4", "IL17A", "IL17F", "IL21", "IL23R", "RORA", "RORC", "STAT3"),
-  "Type 2 T helper cell" = c("CCR4", "CD3D", "CD3E", "CD4", "GATA3", "IL13", "IL4", "IL5", "PTGDR2", "STAT6")
-)
+# Locate a resource next to this sourced library, including sys.source() callers.
+.tme_lib_dir <- local({
+  candidates <- unlist(lapply(rev(sys.frames()), function(frame) {
+    value <- if (exists("ofile", frame, inherits = FALSE)) get("ofile", frame) else
+      if (exists("file", frame, inherits = FALSE)) get("file", frame) else NULL
+    if (is.character(value) && length(value) == 1L && grepl("tme_utils[.]R$", value)) dirname(value) else NULL
+  }), use.names = FALSE)
+  candidates <- c(candidates, if (exists("lib_dir")) get("lib_dir"),
+                  Sys.getenv("RNASEQ_LIB_DIR"), "RNAseq_lib")
+  candidates <- candidates[file.exists(file.path(candidates, "resources", "charoentong_2017_table_s6.tsv"))]
+  if (!length(candidates)) stop("Cannot locate the frozen Charoentong S6 resource next to RNAseq_lib.")
+  normalizePath(candidates[1], mustWork = TRUE)
+})
+
+immune_signature_reference_file <- function() {
+  file.path(.tme_lib_dir, "resources", "charoentong_2017_table_s6.tsv")
+}
+
+load_immune_gene_sets <- function(reference_file = immune_signature_reference_file()) {
+  expected_md5 <- "530bb02814f4d5ba16f944d024072437"
+  if (!file.exists(reference_file) || !identical(unname(tools::md5sum(reference_file)), expected_md5)) {
+    stop("Frozen Charoentong 2017 S6 resource is missing or its checksum has changed.")
+  }
+  ref <- utils::read.delim(reference_file, stringsAsFactors = FALSE, check.names = FALSE)
+  # Preserve every gene and its original assignment. Only cell-label spelling
+  # and whitespace are normalized to keep existing output labels compatible.
+  labels <- gsub(" +", " ", trimws(ref$cell_type))
+  labels <- gsub("memeory", "memory", labels, fixed = TRUE)
+  labels[labels == "CD56bright natural killer cell"] <- "NK CD56bright cell"
+  labels[labels == "CD56dim natural killer cell"] <- "NK CD56dim cell"
+  sets <- split(as.character(ref$gene_symbol), labels)
+  if (length(sets) != 28L || sum(lengths(sets)) != 782L || anyDuplicated(unlist(sets))) {
+    stop("Unexpected structure in the original Charoentong 2017 S6 reference.")
+  }
+  sets
+}
+
+# Original 782 genes from Table S6, Charoentong et al., Cell Reports 2017.
+# See resources/charoentong_2017_table_s6.md for source and checksum provenance.
+immune_gene_sets <- load_immune_gene_sets()
 
 # Reverse log-transformed expression if the input is log-scale.
 # IOBR/ESTIMATE/CIBERSORT usually expect non-log TPM-like values.
@@ -107,7 +114,7 @@ deduplicate_expression_by_symbol <- function(expr, symbol_col = NULL) {
 build_tme_tpm <- function(raw_annot, gene_column, count_columns,
                           sample_names = count_columns, length_column = NULL,
                           start_column = "gene_start", end_column = "gene_end",
-                          length_unit = "bp") {
+                          length_unit = "bp", allow_interval_length = FALSE) {
   ids <- as.character(raw_annot[[gene_column]])
   if (length(ids) != nrow(raw_annot) || anyNA(ids) || any(!nzchar(ids)) || anyDuplicated(ids)) {
     stop("TME requires non-empty, unique feature IDs; use a stable gene ID column before symbol mapping.")
@@ -120,7 +127,8 @@ build_tme_tpm <- function(raw_annot, gene_column, count_columns,
   validate_count_matrix(counts)
   lengths <- extract_gene_lengths(raw_annot, id_col = gene_column,
                                    length_col = length_column, start_col = start_column,
-                                   end_col = end_column, length_unit = length_unit)
+                                   end_col = end_column, length_unit = length_unit,
+                                   allow_interval_length = allow_interval_length)
   counts_to_tpm(counts, lengths)
 }
 
@@ -552,17 +560,56 @@ plot_tme_barplot_pdf <- function(long_df, group_col = "condition", sample_col = 
   invisible(p)
 }
 
-# Plot box/violin plots for each cell type with pairwise statistics.
+# One test family spans all requested facets and comparisons within a method.
+# Figures reuse this table instead of recomputing p-values in ggplot layers.
+build_tme_statistics <- function(data, value_col, group_col, facet_col = "cell_type",
+                                 comparisons = NULL, method = "t.test", pair_col = NULL,
+                                 outfile = NULL, p_adjust_method = "BH") {
+  data <- as.data.frame(data)
+  if (!method %in% c("t.test", "wilcox.test")) stop("Unsupported TME comparison method.")
+  if (!p_adjust_method %in% stats::p.adjust.methods) stop("Unsupported TME p-adjustment method.")
+  if (is.null(comparisons)) {
+    groups <- levels(factor(data[[group_col]]))
+    comparisons <- if (length(groups) > 1L) utils::combn(groups, 2, simplify = FALSE) else list()
+  }
+  out <- pairwise_effect_table(data, value_col, group_col, comparisons = comparisons,
+    facet_col = facet_col, method = method, p_adjust_method = "none", pair_col = pair_col)
+  if (nrow(out)) {
+    out$p.adj <- stats::p.adjust(out$p, method = p_adjust_method)
+    out$label <- paste0("p.adj=", format_p_for_label(out$p.adj), "\nDelta=", sprintf("%.2f", out$delta))
+    out$test_method <- method
+    out$adjustment <- p_adjust_method
+    out$test_family <- paste0("all_", facet_col, "_x_comparisons_in_method")
+    out$paired <- !is.null(pair_col)
+  } else {
+    out <- data.frame(group1 = character(), group2 = character(), p = numeric(),
+      p.adj = numeric(), delta = numeric(), y.position = numeric(), label = character(),
+      test_method = character(), adjustment = character(), test_family = character(), paired = logical())
+    if (!is.null(facet_col)) out[[facet_col]] <- character()
+  }
+  if (!is.null(outfile)) {
+    dir.create(dirname(outfile), recursive = TRUE, showWarnings = FALSE)
+    utils::write.csv(out, outfile, row.names = FALSE)
+  }
+  out
+}
+
+# Plot box/violin plots for each cell type with saved pairwise statistics.
 plot_tme_boxplot_pdf <- function(long_df, group_col = "condition", value_col = "fraction",
                                   filename, title = "TME Cell Fraction by Group",
                                   comparisons = NULL, method = "t.test", show_ns = FALSE,
                                   width = 14, height = 10,
-                                  group_colors = NULL, p_adjust_method = "BH") {
+                                  group_colors = NULL, p_adjust_method = "BH",
+                                  stat_table = NULL, pair_col = NULL) {
   if (nrow(long_df) == 0 || !all(c(group_col, value_col, "cell_type") %in% colnames(long_df))) {
     return(invisible(NULL))
   }
   plot_data <- long_df
   plot_data[[group_col]] <- factor(plot_data[[group_col]])
+  stat_tbl <- if (is.null(stat_table)) build_tme_statistics(plot_data, value_col, group_col,
+    comparisons = comparisons, method = method, pair_col = pair_col,
+    outfile = sub("[.]pdf$", "_statistics.csv", filename), p_adjust_method = p_adjust_method) else
+      .prepare_plot_stat_table(stat_table, plot_data, value_col, "cell_type")
 
   if (is.null(comparisons)) {
     group_levels <- levels(plot_data[[group_col]])
@@ -587,11 +634,9 @@ plot_tme_boxplot_pdf <- function(long_df, group_col = "condition", value_col = "
     p <- p + ggplot2::scale_fill_manual(values = group_colors)
   }
 
-  if (length(comparisons) > 0) {
-    p <- p + ggpubr::stat_compare_means(
-      comparisons = comparisons,
-      method = method,
-      p.adjust.method = p_adjust_method,
+  if (nrow(stat_tbl) > 0) {
+    p <- p + ggpubr::stat_pvalue_manual(
+      stat_tbl, label = "label",
       hide.ns = !show_ns,
       tip.length = 0.015,
       bracket.size = 0.35,
@@ -599,6 +644,7 @@ plot_tme_boxplot_pdf <- function(long_df, group_col = "condition", value_col = "
     )
   }
   save_pdf_plot(p, filename, width = width, height = height)
+  attr(p, "stat_table") <- stat_tbl
   invisible(p)
 }
 
@@ -608,7 +654,8 @@ plot_tme_per_celltype_pdf <- function(long_df, group_col = "condition", value_co
                                        filename_prefix, title_prefix = "TME",
                                        group_colors = NULL, method = "t.test",
                                        width = 5.5, height = 6,
-                                       show_ns = FALSE) {
+                                       show_ns = FALSE, stat_table = NULL,
+                                       comparisons = NULL, pair_col = NULL) {
   if (nrow(long_df) == 0 || !all(c(group_col, value_col, celltype_col) %in% colnames(long_df))) {
     return(invisible(NULL))
   }
@@ -619,23 +666,21 @@ plot_tme_per_celltype_pdf <- function(long_df, group_col = "condition", value_co
   if (is.null(group_colors)) {
     group_colors <- make_group_colors(levels(plot_data[[group_col]]))
   }
-  comparisons <- if (length(levels(plot_data[[group_col]])) >= 2) {
+  if (is.null(comparisons)) comparisons <- if (length(levels(plot_data[[group_col]])) >= 2) {
     utils::combn(levels(plot_data[[group_col]]), 2, simplify = FALSE)
   } else {
     list()
   }
+  all_stats <- if (is.null(stat_table)) build_tme_statistics(plot_data, value_col, group_col,
+    facet_col = celltype_col, comparisons = comparisons, method = method, pair_col = pair_col,
+    outfile = paste0(filename_prefix, "_statistics.csv")) else
+      .prepare_plot_stat_table(stat_table, plot_data, value_col, celltype_col)
 
   for (ct in celltypes) {
     sub <- plot_data[plot_data[[celltype_col]] == ct, , drop = FALSE]
     if (nrow(sub) == 0) next
 
-    stat_tbl <- tryCatch(
-      pairwise_effect_table(
-        sub, value_col = value_col, group_col = group_col,
-        comparisons = comparisons, method = method, p_adjust_method = "BH"
-      ),
-      error = function(e) data.frame()
-    )
+    stat_tbl <- all_stats[all_stats[[celltype_col]] == ct, , drop = FALSE]
 
     safe_title <- gsub("[[:space:]]+", "_", ct)
     safe_title <- gsub("[^[:alnum:]_-]", "", safe_title)
@@ -784,12 +829,17 @@ plot_estimate_boxplot_pdf <- function(long_df, group_col = "condition", filename
                                       show_ns = FALSE, width = 10, height = 6,
                                       group_colors = NULL, ncol = 4,
                                       save_individual = FALSE, individual_prefix = NULL,
-                                      p_adjust_method = "BH") {
+                                      p_adjust_method = "BH", stat_table = NULL,
+                                      comparisons = NULL, pair_col = NULL) {
   if (is.null(long_df) || nrow(long_df) == 0) return(invisible(NULL))
   plot_data <- long_df
   plot_data[[group_col]] <- factor(plot_data[[group_col]])
   group_levels <- levels(plot_data[[group_col]])
-  comparisons <- if (length(group_levels) >= 2) utils::combn(group_levels, 2, simplify = FALSE) else list()
+  if (is.null(comparisons)) comparisons <- if (length(group_levels) >= 2) utils::combn(group_levels, 2, simplify = FALSE) else list()
+  stat_tbl <- if (is.null(stat_table)) build_tme_statistics(plot_data, "score", group_col,
+    facet_col = "score_type", comparisons = comparisons, method = method, pair_col = pair_col,
+    outfile = sub("[.]pdf$", "_statistics.csv", filename), p_adjust_method = p_adjust_method) else
+      .prepare_plot_stat_table(stat_table, plot_data, "score", "score_type")
 
   if (is.null(ncol)) ncol <- min(4, length(unique(plot_data$score_type)))
 
@@ -806,11 +856,9 @@ plot_estimate_boxplot_pdf <- function(long_df, group_col = "condition", filename
   if (!is.null(group_colors)) {
     p <- p + ggplot2::scale_fill_manual(values = group_colors)
   }
-  if (length(comparisons) > 0) {
-    p <- p + ggpubr::stat_compare_means(
-      comparisons = comparisons,
-      method = method,
-      p.adjust.method = p_adjust_method,
+  if (nrow(stat_tbl) > 0) {
+    p <- p + ggpubr::stat_pvalue_manual(
+      stat_tbl, label = "label",
       hide.ns = !show_ns,
       tip.length = 0.015,
       bracket.size = 0.4,
@@ -823,7 +871,7 @@ plot_estimate_boxplot_pdf <- function(long_df, group_col = "condition", filename
     score_types <- unique(as.character(plot_data$score_type))
     for (st in score_types) {
       sub <- plot_data[plot_data$score_type == st, , drop = FALSE]
-      sub_comparisons <- if (length(group_levels) >= 2) utils::combn(group_levels, 2, simplify = FALSE) else list()
+      sub_stats <- stat_tbl[stat_tbl$score_type == st, , drop = FALSE]
       p_st <- ggplot2::ggplot(sub, ggplot2::aes(x = .data[[group_col]], y = .data$score, fill = .data[[group_col]])) +
         ggplot2::geom_boxplot(outlier.shape = NA, width = 0.6, alpha = 0.85, linewidth = 0.4) +
         ggplot2::geom_jitter(width = 0.12, size = 2.5, shape = 21, color = "#222222", stroke = 0.25, fill = "white", alpha = 0.9) +
@@ -836,11 +884,9 @@ plot_estimate_boxplot_pdf <- function(long_df, group_col = "condition", filename
       if (!is.null(group_colors)) {
         p_st <- p_st + ggplot2::scale_fill_manual(values = group_colors)
       }
-      if (length(sub_comparisons) > 0) {
-        p_st <- p_st + ggpubr::stat_compare_means(
-          comparisons = sub_comparisons,
-          method = method,
-          p.adjust.method = p_adjust_method,
+      if (nrow(sub_stats) > 0) {
+        p_st <- p_st + ggpubr::stat_pvalue_manual(
+          sub_stats, label = "label",
           hide.ns = !show_ns,
           tip.length = 0.015,
           bracket.size = 0.4,
@@ -852,6 +898,7 @@ plot_estimate_boxplot_pdf <- function(long_df, group_col = "condition", filename
     }
   }
 
+  attr(p, "stat_table") <- stat_tbl
   invisible(p)
 }
 

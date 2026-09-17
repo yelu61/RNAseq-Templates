@@ -1,0 +1,69 @@
+A. Named vector alignment:
+   sample      true   as_used   aligned
+S1     S1   Control Treatment   Control
+S2     S2   Control Treatment   Control
+S3     S3   Control Treatment   Control
+S4     S4   Control Treatment   Control
+S5     S5 Treatment   Control Treatment
+S6     S6 Treatment   Control Treatment
+S7     S7 Treatment   Control Treatment
+S8     S8 Treatment   Control Treatment
+  gene_name log2FoldChange_runner  padj_runner log2FoldChange_correct
+1        g1             -2.908461 2.221583e-70               2.908461
+  padj_correct
+1 2.221583e-70
+target50 reversed: 50 
+A2. Actual count -> edgeR/TMM -> voom -> lmFit path:
+calcNormFactors has been renamed to normLibSizes
+  gene_name log2FoldChange_runner  padj_runner log2FoldChange_correct
+1        g1             -2.818415 6.625055e-56               2.818415
+  padj_correct
+1 6.625055e-56
+
+B. write_limma_results does not use configured thresholds:
+  Comparison UP DOWN Total
+1     T_vs_C  2    1     3
+  Comparison UP DOWN Total
+1     T_vs_C  1    0     1
+
+C. Same group comparator silently tests negative group mean:
+     gene_name log2FoldChange        pvalue          padj
+g708      g708      -8.195085 3.592676e-193 1.478063e-190
+self contrast padj<.05: 1000 out of 1000 genes
+
+D. ORA wrong background effect (actual filtering + exact hypergeometric):
+calcNormFactors has been renamed to normLibSizes
+runner background: 1000 eligible tested background: 100 
+P_wrong_bg1000= 2.273023e-05 
+P_correct_bg100= 0.1095719 
+
+E. Sample-fraction filter removes small-group specific genes:
+calcNormFactors has been renamed to normLibSizes
+calcNormFactors has been renamed to normLibSizes
+small-specific h1 retained default: FALSE edgeR alone: TRUE 
+
+Session:
+R version 4.6.1 (2026-06-24)
+Platform: aarch64-apple-darwin23
+Running under: macOS Tahoe 26.6.2
+
+Matrix products: default
+BLAS:   /Library/Frameworks/R.framework/Versions/4.6/Resources/lib/libRblas.0.dylib 
+LAPACK: /Library/Frameworks/R.framework/Versions/4.6/Resources/lib/libRlapack.dylib;  LAPACK version 3.12.1
+
+locale:
+[1] C.UTF-8/C.UTF-8/C.UTF-8/C/C.UTF-8/C.UTF-8
+
+time zone: Asia/Shanghai
+tzcode source: internal
+
+attached base packages:
+[1] stats     graphics  grDevices utils     datasets  methods   base     
+
+loaded via a namespace (and not attached):
+ [1] R6_2.6.1         tidyselect_1.2.1 lattice_0.22-9   magrittr_2.0.5  
+ [5] limma_3.68.4     glue_1.8.1       tibble_3.3.1     pkgconfig_2.0.3 
+ [9] dplyr_1.2.1      generics_0.1.4   lifecycle_1.0.5  cli_3.6.6       
+[13] grid_4.6.1       vctrs_0.7.3      withr_3.0.3      statmod_1.5.2   
+[17] compiler_4.6.1   pillar_1.11.1    locfit_1.5-9.12  rlang_1.3.0     
+[21] edgeR_4.10.1    

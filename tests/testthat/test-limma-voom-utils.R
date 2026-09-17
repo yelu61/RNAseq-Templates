@@ -147,3 +147,50 @@ test_that("run_limma_contrasts handles non-syntactic group names", {
   expect_true("T_vs_B" %in% names(res))
   expect_equal(nrow(res$T_vs_B), 4)
 })
+
+test_that("limma rejects self contrasts and duplicate comparison names", {
+  skip_if_not_installed("limma")
+  set.seed(1)
+  x <- matrix(rnorm(80), 10, 8)
+  d <- make_group_design(rep(c("A", "B"), each = 4))
+  expect_error(run_limma_contrasts(x, d, list(c("same", "A", "A"))), "itself")
+  expect_error(run_limma_contrasts(x, d, list(c("x", "A", "B"), c("x", "B", "A"))), "unique")
+})
+
+test_that("limma metadata designs preserve additive covariates and reject unsupported estimands", {
+  x <- data.frame(condition = factor(rep(c("A", "B"), each = 4)),
+    batch = rep(c("X", "Y"), 4), age = c(30, 32, 39, 40, 31, 38, 35, 42),
+    row.names = paste0("s", 1:8))
+  d <- make_limma_design(x, ~ condition + batch + age)
+  expect_identical(rownames(d), rownames(x))
+  expect_true(all(c("A", "B", "age", "batchY") %in% colnames(d)))
+  expect_equal(qr(d)$rank, ncol(d))
+  expect_error(make_limma_design(x, ~ condition * batch), "interactions")
+  expect_error(make_limma_design(x, ~ condition + log(age)), "transformations")
+  expect_error(make_limma_design(x, ~ batch + age), "condition")
+  x$batch <- as.character(x$condition)
+  expect_error(make_limma_design(x), "not full rank")
+})
+
+test_that("default limma filtering preserves small-group expression and honors the design", {
+  skip_if_not_installed("edgeR")
+  counts <- rbind(ubiquitous = rep(100, 8), small_group = c(100, 100, rep(0, 6)), low = rep(1, 8))
+  group <- c("A", "A", rep("B", 6))
+  d <- make_group_design(group)
+  out <- prepare_dge_for_voom(counts, group, design = d)
+  expected <- edgeR::filterByExpr(edgeR::DGEList(counts, group = group), design = d, min.count = 10)
+  expect_identical(rownames(out), rownames(counts)[expected])
+  expect_true("small_group" %in% rownames(out))
+})
+
+test_that("limma summary writer records and applies requested cutoffs", {
+  res <- list(T_vs_C = data.frame(gene_name = c("a", "b", "c"),
+    log2FoldChange = c(.7, -.8, 2), padj = c(.04, .02, .001)))
+  out <- tempfile(); on.exit(unlink(out, recursive = TRUE))
+  s <- write_limma_results(res, out, padj_cutoff = .01, lfc_cutoff = 1)
+  expect_equal(s$Total, 1)
+  saved <- read.csv(file.path(out, "limma_voom_DEG_summary.csv"))
+  expect_equal(saved$Total, 1)
+  expect_equal(saved$p_cutoff, .01)
+  expect_equal(saved$log2fc_cutoff, 1)
+})

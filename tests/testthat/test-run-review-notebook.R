@@ -135,7 +135,7 @@ test_that("RunReview notebook routes both new statistical outputs through source
   expect_match(code, "load_general_review_design", fixed = TRUE)
   expect_match(code, "pair_col = if (is.null(review_design$pair_id)) NULL else \"pair_id\"", fixed = TRUE)
   expect_match(code, "pair_id = review_design$pair_id", fixed = TRUE)
-  expect_match(code, "stat_table = if (isTRUE(DESCRIPTIVE_ONLY)) data.frame() else NULL", fixed = TRUE)
+  expect_match(code, "stat_table = gene_stats", fixed = TRUE)
   expect_match(code, "source_design_md5", fixed = TRUE)
 })
 
@@ -171,4 +171,28 @@ test_that("RunReview executes a paired cached review without modifying its sourc
   expect_equal(provenance$threshold, "nominal")
   expect_equal(provenance$p_adjust_method, "holm")
   expect_equal(provenance$statistical_comparisons, "control -> treatment")
+  saved_stats <- read.csv(file.path(output, "tables", "Selected_genes_statistics.csv"))
+  expect_equal(saved_stats$p, t.test(c(10,100,200), c(12,103,204), paired=TRUE)$p.value)
+})
+
+test_that("RunReview preserves and applies source covariates to derivative scores", {
+  root <- withr::local_tempdir()
+  config <- .review_config()
+  config$PAIR_ID <- NULL
+  config$GROUP_LEVELS <- c("control", "treatment")
+  config$DESIGN_FORMULA <- ~age+condition
+  .write_review_config(root, config)
+  md <- data.frame(sample=paste0("s",1:8), condition=rep(config$GROUP_LEVELS,each=4),
+                   age=c(22,30,42,51,25,33,48,60))
+  design <- load_general_review_design(root,md[8:1,],md$sample)
+  y <- c(2,1,5,8,4,7,8,11)
+  scores <- matrix(y,1,dimnames=list("signature",md$sample))
+  actual <- pathway_group_comparison(scores,setNames(md$condition,md$sample),
+    group_levels=design$group_levels,comparisons=design$comparison_pairs,
+    sample_metadata=design$coldata,design_formula=design$score_design)
+  fit <- lm(y~age+condition,md)
+  expect_equal(actual$delta,unname(coef(fit)["conditiontreatment"]))
+  expect_equal(actual$p,coef(summary(fit))["conditiontreatment","Pr(>|t|)"])
+  expect_identical(rownames(design$coldata),md$sample)
+  expect_error(load_general_review_design(root,md[,c("sample","condition")],md$sample),'lacks source design')
 })

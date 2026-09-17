@@ -51,8 +51,11 @@ set explicitly in `config.R`.
 - **`raw_counts` (default, recommended).** A featureCounts-like table with gene
   lengths. Prefer the counting annotation's featureCounts `Length` or an
   equivalent exonic length via `GENE_LENGTH_COLUMN`; a genomic gene start/end
-  span is not generally the same length. The coordinate fallback is appropriate
-  only when that span matches the counted feature. Counts are converted to TPM
+  span is not generally the same length. The default `GENE_LENGTH_COLUMN = "Length"`
+  must exist; a misspelled or absent declared length column stops the run.
+  Coordinate lengths require both `GENE_LENGTH_COLUMN = NULL` and explicit
+  `ALLOW_INTERVAL_LENGTH = TRUE`, only when the counted feature is that interval.
+  Counts are converted to TPM
   with `build_tme_tpm()` over the full counted feature universe before ID mapping
   or filtering; stable feature IDs must be unique.
 - **`expression`.** A pre-computed TPM or log2(TPM+1) matrix (`EXPR_UNIT`).
@@ -120,7 +123,10 @@ Both runners and the TME notebook call the shared `run_tme_ssgsea()`, which
 constructs `ssgseaParam(normalize = TRUE)` and records gene-set coverage. Its
 scores are enrichment scores, not cell proportions. Previous v0.11.0 files
 used `gsvaParam()` and require recomputation; renaming them is not sufficient.
-The bundled collection still uses human symbols. See the
+The bundled 28 human-symbol signatures now preserve all 782 genes from the
+original Charoentong 2017 Table S6; see the [frozen source and checksums](../../RNAseq_lib/resources/charoentong_2017_table_s6.md).
+Earlier manually assembled panels are a different reference and require score
+recomputation for comparison with this collection. See the
 [GSVA method documentation](https://bioconductor.org/packages/release/bioc/vignettes/GSVA/inst/doc/GSVA.html).
 
 Automatic native-vs-IOBR comparison is skipped for mouse projects: the mouse reference has 25
@@ -129,6 +135,13 @@ predefined broad-cell mapping may support exploratory trend comparison, not
 quantitative equivalence. Human native/IOBR results with the same LM22 and
 preprocessing can be checked for implementation agreement; this is not
 independent biological validation.
+
+For each method, all cell types (or ESTIMATE score types) and requested group
+comparisons share one BH correction family. `*_statistics.csv` stores the raw
+and adjusted p-values and effect estimates. Combined and individual figures
+reuse that table, also saved in `tme_results.Rdata`. Replotting older result
+objects without a saved table explicitly computes a new derivative statistics
+table; it does not preserve the earlier unadjusted figure annotations.
 
 ## Output layout
 

@@ -32,11 +32,12 @@ EXPR_UNIT         <- "tpm"                 # expression mode: "tpm" or "log2_tpm
 META_FILE         <- "./1-DEG/colData.csv"
 
 # Gene length information for counts-to-TPM conversion (raw_counts mode only).
-# Provide either GENE_LENGTH_COLUMN (in bp or kb per GENE_LENGTH_UNIT) or
-# GENE_START_COL + GENE_END_COL.
+# Use lengths matching the counted features, e.g. featureCounts aggregated
+# exonic Length. A genomic gene span includes introns and is not equivalent.
 GENE_COLUMN        <- "gene_id"            # stable unique ID preferred for TPM
-GENE_LENGTH_COLUMN <- NULL
+GENE_LENGTH_COLUMN <- "Length"
 GENE_LENGTH_UNIT   <- "bp"                 # "bp" or "kb"
+ALLOW_INTERVAL_LENGTH <- FALSE            # only for explicitly counted continuous intervals
 GENE_START_COL     <- "gene_start"
 GENE_END_COL       <- "gene_end"
 

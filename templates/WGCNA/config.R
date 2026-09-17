@@ -36,6 +36,7 @@ MIN_MAD_QUANTILE <- 0.5            # keep genes with MAD >= this quantile (top v
 
 # ---- 1.3 Network construction -------------------------------------------------
 NETWORK_TYPE  <- "signed"          # "signed" (recommended), "unsigned", or "signed hybrid"
+TOM_TYPE      <- "signed"          # separate TOM enum; "signed" also supports signed hybrid adjacency
 POWER_VECTOR  <- c(1:10, seq(12, 30, 2))   # candidate soft-threshold powers
 SOFT_POWER    <- NULL              # NULL = auto-pick from pickSoftThreshold; set an integer to override
 MIN_MODULE_SIZE   <- 30            # minimum genes per module
@@ -69,6 +70,9 @@ RUN_RETENTION   <- "full"
 # =============================================================================
 if (!NETWORK_TYPE %in% c("signed", "unsigned", "signed hybrid")) {
   stop("NETWORK_TYPE must be 'signed', 'unsigned', or 'signed hybrid'.")
+}
+if (!TOM_TYPE %in% c("none", "unsigned", "signed", "signed Nowick", "unsigned 2", "signed 2", "signed Nowick 2")) {
+  stop("Unsupported TOM_TYPE. TOM type is distinct from NETWORK_TYPE.")
 }
 if (!is.numeric(POWER_VECTOR) || length(POWER_VECTOR) < 2 || any(POWER_VECTOR < 1)) {
   stop("POWER_VECTOR must be a numeric vector of >= 2 powers, all >= 1.")

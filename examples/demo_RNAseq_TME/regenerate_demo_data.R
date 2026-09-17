@@ -28,7 +28,7 @@ marker_genes <- c("CD3D", "CD3E", "CD8A", "CD8B", "CD4", "CD19", "MS4A1", "CD68"
 genes <- union(marker_genes, genes)
 genes <- genes[seq_len(min(n_genes, length(genes)))]
 
-# Random but valid gene coordinates (start < end), giving kb-scale lengths.
+# Synthetic contiguous counted intervals; these coordinates are not real gene spans.
 gene_start <- sample(1e6:5e7, length(genes), replace = TRUE)
 gene_end   <- gene_start + sample(800:8000, length(genes), replace = TRUE)
 

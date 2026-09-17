@@ -75,8 +75,41 @@ make_report_citers <- function(run_dir) {
     ora_terms = function(comp, direction = c("UP", "DOWN"), db = c("GO", "KEGG"),
                          n = 5, threshold = "standard") {
       direction <- match.arg(direction); db <- match.arg(db)
-      x <- read_one("2-GSEA", threshold, paste0(db, "_ORA_", direction, "_", comp, ".csv"))
-      if (is.null(x) || !"Description" %in% colnames(x) || !nrow(x)) return("（无显著条目）")
+      status_path <- file.path(run_dir, "2-GSEA", "ORA_job_status.csv")
+      job <- NULL
+      if (file.exists(status_path)) {
+        jobs <- tryCatch(utils::read.csv(status_path, stringsAsFactors = FALSE),
+          error = function(e) stop("ORA job status cannot be read: ", conditionMessage(e)))
+        required <- c("threshold", "comparison", "database", "direction", "status")
+        if (!all(required %in% names(jobs))) stop("ORA job status is missing required columns.")
+        job <- jobs[!is.na(jobs$threshold) & jobs$threshold == threshold &
+          !is.na(jobs$comparison) & jobs$comparison == comp &
+          !is.na(jobs$database) & jobs$database == db &
+          !is.na(jobs$direction) & tolower(jobs$direction) == tolower(direction), , drop = FALSE]
+        if (nrow(job) > 1L) stop("ORA job status is ambiguous for the requested threshold/comparison/database/direction.")
+        if (!nrow(job)) return("（ORA 任务状态缺失）")
+        reason <- if ("reason" %in% names(job) && !is.na(job$reason[[1]]) && nzchar(job$reason[[1]])) {
+          paste0("：", job$reason[[1]])
+        } else ""
+        status <- job$status[[1]]
+        if (is.na(status)) return("（ORA 任务状态缺失）")
+        if (status == "disabled") return(paste0("（ORA 未运行：配置关闭", reason, "）"))
+        if (status == "not_applicable") return(paste0("（ORA 不适用", reason, "）"))
+        if (status == "failed") return(paste0("（ORA 分析失败", reason, "）"))
+        if (!status %in% c("completed", "empty")) return(paste0("（ORA 尚未成功完成：", status, reason, "）"))
+      }
+      path <- file.path(run_dir, "2-GSEA", threshold, paste0(db, "_ORA_", direction, "_", comp, ".csv"))
+      if (!file.exists(path)) return("（ORA 结果文件缺失）")
+      x <- tryCatch(utils::read.csv(path, stringsAsFactors = FALSE, check.names = FALSE), error = function(e) NULL)
+      if (is.null(x) || !all(c("Description", "p.adjust") %in% colnames(x))) return("（ORA 结果文件不可读或格式无效）")
+      if (!nrow(x)) {
+        if (!is.null(job) && job$status[[1]] == "empty") return("（无显著条目）")
+        return("（ORA 结果为空；运行状态未确认成功的空结果）")
+      }
+      if (!is.null(job) && job$status[[1]] == "empty") stop("ORA result table contradicts its empty job status.")
+      if (!is.numeric(x$p.adjust) || any(!is.finite(x$p.adjust)) || any(x$p.adjust < 0 | x$p.adjust > 1)) {
+        return("（ORA 结果文件包含无效统计量）")
+      }
       x <- x[order(x$p.adjust), ]
       paste(utils::head(x$Description, n), collapse = "；")
     }

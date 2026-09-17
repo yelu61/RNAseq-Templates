@@ -113,6 +113,17 @@ grouping. These files record provenance, not a restorable environment.
 - Survival runs only when the clinical table carries `vital_status`,
   `days_to_death`, and `days_to_last_follow_up`; otherwise that section is
   skipped with a message (e.g. a bare GEO phenotype table).
+- Overall survival uses death time only for `DEAD` and last follow-up only for
+  `ALIVE`. Unknown states, missing/invalid endpoints, living patients with a
+  death time, and follow-up later than death are excluded with reasons in
+  `6-Survival/survival_exclusions.csv`; the retained table is
+  `survival_analysis_cohort.csv`. Additional follow-up columns must be explicitly
+  named in `SURVIVAL_ADDITIONAL_FOLLOWUP_COLS`.
+- Survival requires one eligible tumor sample per patient. TCGA patient IDs
+  come from the first 12 barcode characters; other identifiers require
+  `SURVIVAL_PATIENT_COL`. Duplicate patients stop the run until
+  `SURVIVAL_SELECTED_SAMPLES` names the samples retained under a documented
+  selection rule. The template does not silently choose a specimen.
 - Multivariate Cox needs ≥ 2 survival genes present in the expression matrix.
 - The shared HTML report (`reports/analysis_report.qmd`) is oriented to the
   General layout, so `GENERATE_HTML_REPORT` defaults to `FALSE` here; the wiring

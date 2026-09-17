@@ -42,6 +42,7 @@ load_general_review_design <- function(run_dir, coldata, samples, descriptive_on
     stop("Saved colData sample IDs must uniquely match the VST matrix samples.")
   }
   coldata <- coldata[match(samples, coldata$sample), , drop = FALSE]
+  rownames(coldata) <- samples
   groups <- as.character(coldata$condition)
   if (anyNA(groups) || any(!nzchar(groups))) stop("Saved sample conditions must be complete.")
   group_levels <- if (is.null(config$GROUP_LEVELS)) unique(groups) else as.character(config$GROUP_LEVELS)
@@ -82,11 +83,22 @@ load_general_review_design <- function(run_dir, coldata, samples, descriptive_on
     }
     names(pair_id) <- samples
   }
+  for (name in setdiff(names(coldata), "sample")) {
+    if (is.character(coldata[[name]])) coldata[[name]] <- factor(coldata[[name]])
+  }
+  coldata$condition <- factor(groups, levels = group_levels)
+  score_design <- NULL
+  if (!isTRUE(descriptive_only) && !is.null(config$DESIGN_FORMULA) &&
+      length(setdiff(attr(stats::terms(config$DESIGN_FORMULA), "term.labels"), c("condition", "pair_id")))) {
+    score_design <- config$DESIGN_FORMULA
+    missing_design <- setdiff(all.vars(score_design), names(coldata))
+    if (length(missing_design)) stop("Saved colData lacks source design variables: ", paste(missing_design, collapse = ", "))
+  }
   list(coldata = coldata, group_levels = group_levels, group_colors = config$GROUP_COLORS,
        comparisons = comparisons, comparison_names = comparison_names,
        comparison_pairs = if (isTRUE(descriptive_only)) list() else pairs,
        method = config$PAIRWISE_TEST_METHOD, p_adjust_method = config$PAIRWISE_P_ADJUST_METHOD,
-       pair_id = pair_id, default_threshold = config$DEFAULT_THRESHOLD,
+       pair_id = pair_id, score_design = score_design, default_threshold = config$DEFAULT_THRESHOLD,
        threshold_grid = config$THRESHOLD_GRID, pvalue_column = config$DEG_PVALUE_COLUMN,
        lfc_column = config$DEG_LFC_COLUMN, descriptive_only = isTRUE(descriptive_only),
        source = source, source_file = source_file)

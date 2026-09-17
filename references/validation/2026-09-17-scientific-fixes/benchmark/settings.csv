@@ -1,0 +1,5 @@
+"parameter","value"
+"replicates","100"
+"genes","1000"
+"seed","20260917"
+"out_dir","/tmp/rnaseq-science-benchmark-20260917-100"

@@ -1,0 +1,11 @@
+repo <- "/Users/luye/Library/Mobile Documents/com~apple~CloudDocs/Projects/RNAseq-Templates"
+source(file.path(repo,"RNAseq_lib/data_utils.R"))
+source(file.path(repo,"RNAseq_lib/tme_utils.R"))
+raw <- data.frame(gene_id=c("A","B"),gene_start=c(1,1),gene_end=c(1000,100000),exonic_length=c(1000,1000),S1=c(100,100),S2=c(200,100))
+cat("GENOMIC SPAN FALLBACK\n")
+a <- build_tme_tpm(raw,"gene_id",c("S1","S2")); print(a)
+cat("EXPLICIT EXONIC LENGTH\n")
+b <- build_tme_tpm(raw,"gene_id",c("S1","S2"),length_column="exonic_length"); print(b)
+cat("A/B TPM RATIO\n"); print(rbind(span=a[1,]/a[2,],exonic=b[1,]/b[2,]))
+cat("DECLARED LENGTH COLUMN TYPO ALSO FALLS BACK\n")
+print(build_tme_tpm(raw,"gene_id",c("S1","S2"),length_column="wrong_name"))

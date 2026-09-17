@@ -16,6 +16,10 @@ for notebook and command-line execution (`RNAseq_lib/`).
 > Current development also includes the unreleased General workflow and
 > two-skill integration described in the [workflow contract](references/GENERAL_WORKFLOW.md)
 > and [validation record](references/validation/2026-09-07-workflow/README.md).
+> The unreleased [2026-09-17 scientific repairs](references/SCIENTIFIC_REPAIR_2026-09-17.md)
+> correct reference identity, sample/model alignment, statistical summaries and
+> report attribution. The record separates regression results from statistical
+> calibration, including observed limits of nominal FDR in small simulations.
 
 Start from a count or TPM matrix and get reproducible, publication-oriented
 results. In real projects, let `bulk-rnaseq-analysis` inspect the data and
@@ -27,6 +31,11 @@ DEG thresholding, enrichment, plotting and delivery code stays in the backend.
 > **Scope:** downstream analysis from expression matrices. Upstream steps
 > (FASTQ QC, alignment, quantification, MultiQC) belong to the separate
 > Upstream-Pipelines project.
+
+Use the [captured R environment](environment/README.md) for version provenance
+and the [scientific benchmark](tests/benchmark/README.md) for repeatable numeric
+checks. Neither a passing software test nor a successful run certifies a real
+project's design, biological conclusions or nominal error-rate calibration.
 
 ## 🔄 How it works
 

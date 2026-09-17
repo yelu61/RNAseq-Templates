@@ -218,6 +218,17 @@ run_timepoint_vs_baseline_deseq2 <- function(count_data, col_data, time_col = "t
   if (!time_col %in% colnames(col_data)) {
     stop("time_col not found in col_data: ", time_col)
   }
+  declared <- unique(c(time_col, condition_col, subject_col,
+                       if (!is.null(design_formula)) all.vars(design_formula)))
+  missing <- setdiff(declared, colnames(col_data))
+  if (length(missing)) stop("Requested design variables are missing: ", paste(missing, collapse = ", "))
+  if (any(vapply(col_data[, declared, drop = FALSE], function(x)
+      anyNA(x) || any(!nzchar(trimws(as.character(x)))), logical(1)))) {
+    stop("Requested design variables contain missing or empty values.")
+  }
+  if (!is.null(subject_col) && anyDuplicated(col_data[, c(subject_col, time_col), drop = FALSE])) {
+    stop("Duplicate subject/time observations: resolve technical replicates or declare an appropriate model before analysis.")
+  }
 
   time_levels <- levels(factor(col_data[[time_col]]))
   if (is.null(baseline_time)) {
@@ -281,6 +292,16 @@ run_timepoint_vs_baseline_deseq2 <- function(count_data, col_data, time_col = "t
     alpha = alpha,
     shrink_type = shrink_type
   )
+  attr(res_list, "model_contract") <- list(
+    design_formula = paste(deparse(DESeq2::design(dds)), collapse = " "),
+    time_column = time_col,
+    baseline_time = baseline_time,
+    subject_column = subject_col,
+    condition_column = condition_col,
+    experimental_unit = if (is.null(subject_col)) "sample" else subject_col,
+    samples = data.frame(sample = rownames(col_data),
+      col_data[, setdiff(colnames(col_data), "sample"), drop = FALSE], check.names = FALSE)
+  )
   res_list
 }
 
@@ -299,10 +320,26 @@ summarize_timepoint_deg <- function(res_list, padj_cutoff = 0.05, lfc_cutoff = 0
 # Write all-gene and threshold-specific time-point DEG results.
 write_timepoint_deg_results <- function(res_list, outdir,
                                          threshold_grid = NULL,
-                                         pvalue_column = "padj", lfc_column = "log2FoldChange") {
+                                         pvalue_column = "padj", lfc_column = "log2FoldChange",
+                                         padj_cutoff = 0.05, lfc_cutoff = 0.5) {
   dir.create(outdir, showWarnings = FALSE, recursive = TRUE)
+  model_contract <- attr(res_list, "model_contract")
+  if (!is.null(model_contract)) {
+    utils::write.csv(model_contract$samples,
+      file.path(outdir, "Timepoint_model_samples.csv"), row.names = FALSE)
+    saveRDS(model_contract, file.path(outdir, "Timepoint_model_contract.rds"))
+    writeLines(c(paste0("design: ", model_contract$design_formula),
+      paste0("experimental_unit: ", model_contract$experimental_unit),
+      paste0("baseline_time: ", model_contract$baseline_time)),
+      file.path(outdir, "Timepoint_model_design.txt"))
+  }
   write_all_gene_deg_results(res_list, outdir = outdir)
-  summary_df <- summarize_timepoint_deg(res_list, pvalue_column = pvalue_column, lfc_column = lfc_column)
+  summary_df <- summarize_timepoint_deg(res_list, padj_cutoff = padj_cutoff,
+    lfc_cutoff = lfc_cutoff, pvalue_column = pvalue_column, lfc_column = lfc_column)
+  summary_df$pvalue_column <- pvalue_column
+  summary_df$p_cutoff <- padj_cutoff
+  summary_df$lfc_column <- lfc_column
+  summary_df$lfc_cutoff <- lfc_cutoff
   utils::write.csv(summary_df, file.path(outdir, "Timepoint_DEG_summary.csv"), row.names = FALSE)
 
   if (!is.null(threshold_grid)) {

@@ -2,8 +2,8 @@
 # =============================================================================
 # RNAseq_Limma_Voom — non-interactive analysis pipeline
 # =============================================================================
-# Runs the SAME workflow as notebooks/RNAseq_limma_voom_Template.ipynb, driven by
-# a config file instead of a parameter cell. Intended use:
+# Shares statistical helpers and validated input/model rules with the notebook,
+# driven by a config file instead of a parameter cell. Intended use:
 #
 #   1. Copy templates/Limma_Voom/ (config.R + run_analysis.R) into your project.
 #   2. Edit config.R (paths, samples, groups, comparisons, thresholds).
@@ -40,6 +40,9 @@ cat("========================================\n\n")
 
 # Source the config into the global environment so all parameters are available.
 source(config_path, local = globalenv())
+if (!exists("SAMPLE_METADATA_FILE")) SAMPLE_METADATA_FILE <- NULL
+if (!exists("SAMPLE_ID_COLUMN")) SAMPLE_ID_COLUMN <- "sample"
+if (!exists("DESIGN_FORMULA")) DESIGN_FORMULA <- NULL
 
 # ---- Resolve RNAseq_lib -------------------------------------------------------
 lib_dir <- Sys.getenv("RNASEQ_LIB_DIR", unset = NA_character_)
@@ -82,7 +85,7 @@ suppressPackageStartupMessages({
 species_org   <- get(species_org_db)
 organism_code <- if (SPECIES == "human") "hsa" else "mmu"
 
-for (f in c("plot_utils.R", "io_utils.R", "data_utils.R", "deg_utils.R",
+for (f in c("plot_utils.R", "io_utils.R", "data_utils.R", "design_utils.R", "deg_utils.R",
             "enrichment_utils.R", "limma_voom_utils.R", "report_utils.R")) {
   source(file.path(lib_dir, f))
 }
@@ -98,18 +101,10 @@ config_objects <- c(
   "SPECIES", "INPUT_FILE", "INPUT_FORMAT", "GENE_NAME_COL", "BIOTYPE_COL",
   "BIOTYPE_FILTER", "COUNT_COLS", "SAMPLE_NAMES", "GROUPS", "GROUP_LEVELS",
   "BATCH_VECTOR", "COMPARISONS", "DEG_PADJ_CUTOFF", "DEG_LFC_CUTOFF", "MIN_COUNT",
+  "SAMPLE_METADATA_FILE", "SAMPLE_ID_COLUMN", "DESIGN_FORMULA",
   "MIN_SAMPLE_FRAC", "OUTDIR", "GENERATE_HTML_REPORT", "REPORT_TITLE",
   "RUN_ROLE", "PARENT_RUN_ID", "RUN_CHANGE_NOTE", "RUN_RETENTION"
 )
-config_lines <- c(
-  "# RNAseq_Limma_Voom analysis configuration snapshot",
-  paste0("# Saved: ", Sys.time()),
-  unlist(lapply(config_objects, function(obj) {
-    if (exists(obj, inherits = TRUE)) c(paste0("\n", obj, " <- "), capture.output(dput(get(obj, inherits = TRUE)))) else NULL
-  }))
-)
-writeLines(config_lines, file.path(OUTDIR, "0-Config", "analysis_config_used.R"))
-
 # =============================================================================
 # 3. Load counts and build design matrix
 # =============================================================================
@@ -118,26 +113,54 @@ if (!is.null(BIOTYPE_COL) && BIOTYPE_COL %in% colnames(rawcount)) {
   rawcount <- rawcount[rawcount[[BIOTYPE_COL]] == BIOTYPE_FILTER, ]
 }
 count_col_names <- detect_count_columns(rawcount, GENE_NAME_COL, COUNT_COLS)
+if (!is.null(SAMPLE_METADATA_FILE)) {
+  sample_data <- read_sample_metadata(SAMPLE_METADATA_FILE, count_col_names, SAMPLE_ID_COLUMN,
+                                     required_columns = "condition")
+  SAMPLE_NAMES <- count_col_names
+  GROUPS <- as.character(sample_data$condition)
+  BATCH_VECTOR <- if ("batch" %in% names(sample_data)) sample_data$batch else NULL
+}
 validate_sample_design(SAMPLE_NAMES, GROUPS, GROUP_LEVELS, COMPARISONS, count_col_names)
-
 countData <- build_count_matrix(rawcount, GENE_NAME_COL, count_col_names, SAMPLE_NAMES)
 validate_count_matrix(countData)
 
-group <- factor(GROUPS, levels = GROUP_LEVELS)
-design <- make_group_design(group, batch = BATCH_VECTOR)
-if (!is.null(BATCH_VECTOR)) cat("Batch included as a covariate in the limma model.\n")
+if (is.null(SAMPLE_METADATA_FILE)) {
+  GROUPS <- align_to_sample_order(GROUPS, colnames(countData), "GROUPS")
+  BATCH_VECTOR <- align_to_sample_order(BATCH_VECTOR, colnames(countData), "BATCH_VECTOR")
+  sample_data <- data.frame(sample = colnames(countData), condition = GROUPS, row.names = colnames(countData))
+  if (!is.null(BATCH_VECTOR)) sample_data$batch <- BATCH_VECTOR
+}
+validate_sample_design(colnames(countData), GROUPS, GROUP_LEVELS, COMPARISONS, colnames(countData))
+SAMPLE_NAMES <- colnames(countData)
+group <- sample_data$condition <- factor(GROUPS, levels = GROUP_LEVELS)
+design <- make_limma_design(sample_data, DESIGN_FORMULA)
+DESIGN_FORMULA <- attr(design, "analysis_formula")
+cat("Fitted design:", deparse(DESIGN_FORMULA), "\n")
+write.csv(sample_data, file.path(OUTDIR, "0-Config", "sample_metadata_used.csv"), row.names = FALSE)
+write.csv(data.frame(sample = rownames(design), design, check.names = FALSE),
+          file.path(OUTDIR, "0-Config", "design_matrix.csv"), row.names = FALSE)
+writeLines(deparse(DESIGN_FORMULA), file.path(OUTDIR, "0-Config", "design_formula.txt"))
+config_lines <- c(
+  "# Effective RNAseq_Limma_Voom configuration, after sample alignment",
+  paste0("# Saved: ", Sys.time()),
+  unlist(lapply(config_objects, function(obj) {
+    if (exists(obj, inherits = TRUE)) c(paste0("\n", obj, " <- "), capture.output(dput(get(obj, inherits = TRUE)))) else NULL
+  }))
+)
+writeLines(config_lines, file.path(OUTDIR, "0-Config", "analysis_config_used.R"))
 
 # =============================================================================
 # 4. limma-voom pipeline
 # =============================================================================
 dge <- prepare_dge_for_voom(countData, group = group,
                             min_counts_per_sample = MIN_COUNT,
-                            min_sample_frac = MIN_SAMPLE_FRAC)
+                            min_sample_frac = MIN_SAMPLE_FRAC, design = design)
 v <- run_voom(dge, design = design,
               plot_file = file.path(OUTDIR, "3-Visualization", "voom_mean_variance_trend.pdf"))
 
 res_list    <- run_limma_contrasts(v, design, COMPARISONS)
-deg_summary <- write_limma_results(res_list, outdir = file.path(OUTDIR, "1-DEG"))
+deg_summary <- write_limma_results(res_list, outdir = file.path(OUTDIR, "1-DEG"),
+                                  padj_cutoff = DEG_PADJ_CUTOFF, lfc_cutoff = DEG_LFC_CUTOFF)
 print(deg_summary)
 
 # =============================================================================
@@ -176,14 +199,19 @@ if (length(all_sig_genes) >= 2) {
 # =============================================================================
 # 6. ORA and GSEA
 # =============================================================================
-universe <- map_symbols_to_entrez(rownames(countData), species_org)$ENTREZID
-
 go_ora_map   <- list()
 kegg_ora_map <- list()
 go_gsea_map  <- list()
 kegg_gsea_map <- list()
 
 for (comp_name in names(res_list)) {
+  tested <- res_list[[comp_name]]
+  eligible_genes <- tested$gene_name[is.finite(tested$padj) & is.finite(tested$log2FoldChange)]
+  write.csv(data.frame(gene_name = eligible_genes),
+            file.path(OUTDIR, "2-GSEA", paste0("ORA_tested_genes_", comp_name, ".csv")), row.names = FALSE)
+  background <- map_symbols_to_entrez(eligible_genes, species_org)
+  universe <- unique(background$ENTREZID)
+  write.csv(background, file.path(OUTDIR, "2-GSEA", paste0("ORA_background_", comp_name, ".csv")), row.names = FALSE)
   genes <- genes_for_enrichment(
     res_list[[comp_name]],
     pvalue_thresh = DEG_PADJ_CUTOFF, log2fc_thresh = DEG_LFC_CUTOFF,
@@ -274,7 +302,7 @@ for (comp_name in names(res_list)) {
 # 7. Save results, summary, session info
 # =============================================================================
 # Targeted save so visualize_results.R can re-plot without re-running voom/GSEA.
-save(res_list, deg_summary, v, dge, countData, group, GROUPS, GROUP_LEVELS,
+save(res_list, deg_summary, v, dge, countData, group, GROUPS, GROUP_LEVELS, sample_data, design, DESIGN_FORMULA,
      COMPARISONS, SPECIES, DEG_PADJ_CUTOFF, DEG_LFC_CUTOFF,
      go_ora_map, kegg_ora_map, go_gsea_map, kegg_gsea_map,
      file = file.path(OUTDIR, "1-DEG", "limma_voom_results.Rdata"))
@@ -287,7 +315,7 @@ summary_report <- paste0(
   "   - Species: ", SPECIES, "\n",
   "   - Samples: ", ncol(countData), "\n",
   "   - Groups: ", paste(GROUP_LEVELS, collapse = ", "), "\n",
-  "   - Batch covariate: ", ifelse(is.null(BATCH_VECTOR), "none", "yes"), "\n",
+  "   - Fitted design: ", paste(deparse(DESIGN_FORMULA), collapse = " "), "\n",
   "   - Genes after filtering: ", nrow(dge), "\n\n",
   "2. Differential Expression (padj < ", DEG_PADJ_CUTOFF,
   " & |log2FC| > ", DEG_LFC_CUTOFF, ")\n"
@@ -331,6 +359,7 @@ if (isTRUE(GENERATE_HTML_REPORT)) {
 write_template_run_manifest(
   run_dir = OUTDIR, config_path = config_path, input_file = INPUT_FILE,
   input_files = c(annotation_db = AnnotationDbi::dbfile(species_org),
+                  sample_metadata = SAMPLE_METADATA_FILE,
                   kegg_reference = NA_character_),
   config_objects = config_objects, lib_dir = lib_dir, runner_file = file_arg,
   envir = globalenv()

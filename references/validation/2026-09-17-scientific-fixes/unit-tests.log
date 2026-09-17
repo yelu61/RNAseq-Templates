@@ -1,0 +1,344 @@
+✔ | F W  S  OK | Context
+
+⠏ |          0 | batch_utils                                                    
+⠋ |          1 | batch_utils                                                    
+✔ |          8 | batch_utils [2.1s]
+
+⠏ |          0 | cli-paths                                                      
+⠼ |         15 | cli-paths                                                      
+⠙ |         22 | cli-paths                                                      
+⠦ |         27 | cli-paths                                                      
+⠼ |         35 | cli-paths                                                      
+✔ |         57 | cli-paths
+
+⠏ |          0 | data_utils                                                     
+⠧ |         28 | data_utils                                                     
+⠦ |         47 | data_utils                                                     
+✔ |         62 | data_utils
+
+⠏ |          0 | deg_utils                                                      
+⠇ |   2     17 | deg_utils                                                      
+⠋ |   3     18 | deg_utils                                                      
+⠦ |   3     24 | deg_utils                                                      
+⠸ |   3     41 | deg_utils                                                      
+✔ |   3     45 | deg_utils
+────────────────────────────────────────────────────────────────────────────────
+Warning ('test-deg_utils.R:106:3'): plot_deg_upset_pdf renders a non-empty PDF in a non-interactive closure
+`aes_string()` was deprecated in ggplot2 3.0.0.
+ℹ Please use tidy evaluation idioms with `aes()`.
+ℹ See also `vignette("ggplot2-in-packages")` for more information.
+ℹ The deprecated feature was likely used in the UpSetR package.
+  Please report the issue at <https://github.com/hms-dbmi/UpSetR/issues>.
+Backtrace:
+     ▆
+  1. ├─testthat::expect_invisible(...) at test-deg_utils.R:106:3
+  2. │ └─base::withVisible(call)
+  3. └─global plot_deg_upset_pdf(sets, outfile, title = "test")
+  4.   └─global save_pdf_device(...)
+  5.     └─draw()
+  6.       ├─base::print(...)
+  7.       └─UpSetR::upset(...)
+  8.         ├─base::suppressMessages(...)
+  9.         │ └─base::withCallingHandlers(...)
+ 10.         └─UpSetR:::Make_main_bar(...)
+ 11.           ├─ggplot2::ggplot(data = Main_bar_data, aes_string(x = "x", y = "freq"))
+ 12.           ├─ggplot2:::ggplot.default(...)
+ 13.           │ └─ggplot2:::validate_mapping(mapping)
+ 14.           │   └─S7::S7_inherits(mapping)
+ 15.           └─ggplot2::aes_string(x = "x", y = "freq")
+ 16.             └─ggplot2:::deprecate_warn0(...)
+
+Warning ('test-deg_utils.R:106:3'): plot_deg_upset_pdf renders a non-empty PDF in a non-interactive closure
+Using `size` aesthetic for lines was deprecated in ggplot2 3.4.0.
+ℹ Please use `linewidth` instead.
+ℹ The deprecated feature was likely used in the UpSetR package.
+  Please report the issue at <https://github.com/hms-dbmi/UpSetR/issues>.
+Backtrace:
+     ▆
+  1. ├─testthat::expect_invisible(...) at test-deg_utils.R:106:3
+  2. │ └─base::withVisible(call)
+  3. └─global plot_deg_upset_pdf(sets, outfile, title = "test")
+  4.   └─global save_pdf_device(...)
+  5.     └─draw()
+  6.       ├─base::print(...)
+  7.       └─UpSetR::upset(...)
+  8.         └─UpSetR:::Make_matrix_plot(...)
+  9.           └─ggplot2::geom_line(...)
+ 10.             └─ggplot2::layer(...)
+ 11.               └─ggplot2:::deprecate_warn0(...)
+
+Warning ('test-deg_utils.R:106:3'): plot_deg_upset_pdf renders a non-empty PDF in a non-interactive closure
+The `size` argument of `element_line()` is deprecated as of ggplot2 3.4.0.
+ℹ Please use the `linewidth` argument instead.
+ℹ The deprecated feature was likely used in the UpSetR package.
+  Please report the issue at <https://github.com/hms-dbmi/UpSetR/issues>.
+Backtrace:
+     ▆
+  1. ├─testthat::expect_invisible(...) at test-deg_utils.R:106:3
+  2. │ └─base::withVisible(call)
+  3. └─global plot_deg_upset_pdf(sets, outfile, title = "test")
+  4.   └─global save_pdf_device(...)
+  5.     └─draw()
+  6.       ├─base::print(...)
+  7.       └─UpSetR::upset(...)
+  8.         └─UpSetR:::Make_size_plot(...)
+  9.           ├─ggplot2::theme(...)
+ 10.           │ └─ggplot2:::find_args(..., complete = NULL, validate = NULL)
+ 11.           │   └─base::mget(args, envir = env)
+ 12.           └─ggplot2::element_line(colour = "gray0", size = 0.3)
+ 13.             └─ggplot2:::deprecate_warn0("3.4.0", "element_line(size)", "element_line(linewidth)")
+────────────────────────────────────────────────────────────────────────────────
+
+⠏ |          0 | delivery-utils                                                 
+⠋ |          1 | delivery-utils                                                 
+⠋ |         31 | delivery-utils                                                 
+⠙ |         42 | delivery-utils                                                 
+⠋ |         61 | delivery-utils                                                 
+✔ |         68 | delivery-utils
+
+⠏ |          0 | design_utils                                                   
+✔ |         10 | design_utils
+
+⠏ |          0 | design-integration                                             
+✔ |         29 | design-integration
+
+⠏ |          0 | enrichment_utils                                               
+⠏ |         10 | enrichment_utils                                               
+⠋ |         41 | enrichment_utils                                               
+✔ |         98 | enrichment_utils [17.7s]
+
+⠏ |          0 | general-scientific-contract                                    Configuration loaded: 9 samples, 3 comparisons, default threshold = standard ( padj )
+After QC/exclusion/filtering: 200 genes x 8 samples
+
+⠹ |         13 | general-scientific-contract                                    
+⠧ |         18 | general-scientific-contract                                    
+⠇ |         19 | general-scientific-contract                                    
+✔ |         21 | general-scientific-contract [2.9s]
+
+⠏ |          0 | general-tme-contract                                           Running TME deconvolution (requires gene lengths for TPM)...
+
+⠋ |   1      0 | general-tme-contract                                           TME outputs written to 4-TME 
+
+⠙ |   1      1 | general-tme-contract                                           Running TME deconvolution (requires gene lengths for TPM)...
+TME outputs written to 4-TME 
+Running TME deconvolution (requires gene lengths for TPM)...
+ssGSEA skipped: no immune signature had >= 2 matched genes.
+TME outputs written to 4-TME 
+Running TME deconvolution (requires gene lengths for TPM)...
+TME outputs written to 4-TME 
+
+⠸ |   1    103 | general-tme-contract                                           Running TME deconvolution (requires gene lengths for TPM)...
+Running TME deconvolution (requires gene lengths for TPM)...
+Running TME deconvolution (requires gene lengths for TPM)...
+TME outputs written to 4-TME 
+
+⠇ |   1    108 | general-tme-contract                                           
+✔ |   1    111 | general-tme-contract [1.8s]
+────────────────────────────────────────────────────────────────────────────────
+Warning ('test-general-tme-contract.R:61:3'): General executes statistics and plots for every requested IOBR score method
+Use of .data in tidyselect expressions was deprecated in tidyselect 1.2.0.
+ℹ Please use `all_of(var)` (or `any_of(var)`) instead of `.data[[var]]`
+Backtrace:
+     ▆
+  1. ├─testthat::expect_no_error(eval(e$stage_code, e)) at test-general-tme-contract.R:61:3
+  2. │ └─testthat:::expect_no_(...)
+  3. │   └─testthat:::quasi_capture(enquo(object), NULL, capture)
+  4. │     ├─testthat (local) .capture(...)
+  5. │     │ ├─base::withRestarts(...)
+  6. │     │ │ └─base (local) withOneRestart(expr, restarts[[1L]])
+  7. │     │ │   └─base (local) doWithOneRestart(return(expr), restart)
+  8. │     │ └─base::withCallingHandlers(...)
+  9. │     └─rlang::eval_bare(quo_get_expr(.quo), quo_get_env(.quo))
+ 10. ├─BiocGenerics::eval(e$stage_code, e)
+ 11. └─base::eval(e$stage_code, e)
+ 12.   └─base::eval(e$stage_code, e)
+ 13.     └─global melt_tme_results(...)
+ 14.       ├─dplyr::mutate(...)
+ 15.       ├─dplyr::rename(...)
+ 16.       └─dplyr:::rename.data.frame(...)
+ 17.         └─tidyselect::eval_rename(expr(c(...)), .data)
+ 18.           └─tidyselect:::rename_impl(...)
+ 19.             └─tidyselect:::eval_select_impl(...)
+ 20.               ├─tidyselect:::with_subscript_errors(...)
+ 21.               │ └─base::withCallingHandlers(...)
+ 22.               └─tidyselect:::vars_select_eval(...)
+ 23.                 └─tidyselect:::walk_data_tree(expr, data_mask, context_mask)
+ 24.                   └─tidyselect:::eval_c(expr, data_mask, context_mask)
+ 25.                     └─tidyselect:::reduce_sels(node, data_mask, context_mask, init = init)
+ 26.                       └─tidyselect:::walk_data_tree(new, data_mask, context_mask)
+ 27.                         └─tidyselect:::expr_kind(expr, context_mask, error_call)
+ 28.                           └─tidyselect:::call_kind(expr, context_mask, error_call)
+────────────────────────────────────────────────────────────────────────────────
+
+⠏ |          0 | general-workflow                                               Configuration loaded: 9 samples, 3 comparisons, default threshold = standard ( padj )
+Configuration loaded: 9 samples, 3 comparisons, default threshold = standard ( padj )
+Configuration loaded: 9 samples, 3 comparisons, default threshold = standard ( padj )
+
+⠴ |          6 | general-workflow                                               Configuration loaded: 9 samples, 3 comparisons, default threshold = standard ( padj )
+
+⠏ |         10 | general-workflow                                               
+⠙ |         12 | general-workflow                                               
+✔ |         18 | general-workflow [1.6s]
+
+⠏ |          0 | geo_utils                                                      
+✔ |          5 | geo_utils
+
+⠏ |          0 | io_utils                                                       
+✔ |         26 | io_utils
+
+⠏ |          0 | limma-runner                                                   
+⠋ |          1 | limma-runner                                                   
+⠋ |         21 | limma-runner                                                   
+✔ |         21 | limma-runner
+
+⠏ |          0 | limma-voom-utils                                               
+✔ |         42 | limma-voom-utils
+
+⠏ |          0 | narrative_utils                                                
+✔ |         30 | narrative_utils
+
+⠏ |          0 | notebook_to_runner                                             
+⠇ |         29 | notebook_to_runner                                             
+✔ |         68 | notebook_to_runner
+
+⠏ |          0 | pathway_utils                                                  
+⠹ |         33 | pathway_utils                                                  
+⠴ |         36 | pathway_utils                                                  
+⠋ |         41 | pathway_utils                                                  
+✔ |         44 | pathway_utils
+
+⠏ |          0 | pathway-models                                                 
+✔ |         56 | pathway-models
+
+⠏ |          0 | plot_utils                                                     
+⠸ |         34 | plot_utils                                                     
+⠙ |         62 | plot_utils                                                     
+⠹ |         63 | plot_utils                                                     
+⠏ |         80 | plot_utils                                                     
+⠙ |         92 | plot_utils                                                     
+⠧ |         98 | plot_utils                                                     
+⠙ |        102 | plot_utils                                                     
+⠧ |        118 | plot_utils                                                     
+⠼ |        135 | plot_utils                                                     
+⠇ |        149 | plot_utils                                                     
+⠸ |        164 | plot_utils                                                     
+⠴ |        166 | plot_utils                                                     
+⠇ |        179 | plot_utils                                                     
+✔ |        182 | plot_utils [2.2s]
+
+⠏ |          0 | report_utils                                                   
+⠏ |         40 | report_utils                                                   
+⠋ |         61 | report_utils                                                   
+⠸ |         64 | report_utils                                                   
+✔ |         74 | report_utils
+
+⠏ |          0 | run_utils                                                      
+⠙ |         12 | run_utils                                                      
+⠋ |         21 | run_utils                                                      
+⠋ |         31 | run_utils                                                      
+⠴ |         36 | run_utils                                                      
+⠙ |         42 | run_utils                                                      
+⠏ |         50 | run_utils                                                      
+⠹ |         53 | run_utils                                                      
+⠇ |         69 | run_utils                                                      
+⠧ |         88 | run_utils                                                      
+⠏ |        100 | run_utils                                                      
+⠦ |        107 | run_utils                                                      
+✔ |        109 | run_utils [1.6s]
+
+⠏ |          0 | run-review-notebook                                            
+⠼ |         45 | run-review-notebook                                            
+✔ |         57 | run-review-notebook
+
+⠏ |          0 | survival_utils                                                 
+✔ |         19 | survival_utils
+
+⠏ |          0 | tcga_utils                                                     
+✔ |         14 | tcga_utils
+
+⠏ |          0 | timecourse_utils                                               0 genes excluded.
+0 genes excluded.
+
+⠋ |          1 | timecourse_utils                                               
+✔ |         18 | timecourse_utils
+
+⠏ |          0 | tme_utils                                                      
+⠹ |         13 | tme_utils                                                      
+⠏ |         30 | tme_utils                                                      
+⠸ |         34 | tme_utils                                                      
+⠇ |         39 | tme_utils                                                      
+⠇ |         49 | tme_utils                                                      
+⠦ |         57 | tme_utils                                                      
+⠇ |         59 | tme_utils                                                      
+✔ |         77 | tme_utils [1.5s]
+
+⠏ |          0 | tme-routing                                                    
+⠹ |          3 | tme-routing                                                    
+⠴ |          6 | tme-routing                                                    
+⠸ |         14 | tme-routing                                                    
+⠴ |         16 | tme-routing                                                    
+⠼ |         25 | tme-routing                                                    Running TME deconvolution (requires gene lengths for TPM)...
+TME outputs written to 4-TME 
+Expression: 547 genes x 2 samples
+
+  Control Treatment 
+        1         1 
+
+⠹ |         53 | tme-routing                                                    Expression: 547 genes x 2 samples
+
+  Control Treatment 
+        1         1 
+
+⠙ |         62 | tme-routing                                                    Expression: 511 genes x 2 samples
+
+  Control Treatment 
+        1         1 
+Expression: 511 genes x 2 samples
+
+  Control Treatment 
+        1         1 
+
+⠸ |         74 | tme-routing                                                    
+⠏ |         80 | tme-routing                                                    
+✔ |         83 | tme-routing [1.5s]
+
+⠏ |          0 | topic-notebook-contracts                                       
+⠴ |         56 | topic-notebook-contracts                                       Running time-point vs baseline DEG with baseline: T0 
+Time-point vs baseline DEG complete. Results saved to /var/folders/1k/_4d1xmz92p9cv5qjbggt1m8c0000gn/T//RtmpFPPzey/timecourse-notebook-70f2609a942/1-DEG_Timepoint 
+Survival patients: 2  | Events: 1 
+
+⠴ |         76 | topic-notebook-contracts                                        Calculating module eigengenes block-wise from all genes
+   Flagging genes and samples with too many missing values...
+    ..step 1
+ ..Working on block 1 .
+    TOM calculation: adjacency..
+    ..will not use multithreading.
+     Fraction of slow calculations: 0.000000
+    ..connectivity..
+    ..matrix multiplication (system BLAS)..
+    ..normalization..
+    ..done.
+ ....clustering..
+ ....detecting modules..
+ ....calculating module eigengenes..
+ ....checking kME in modules..
+ ..merging modules that are too close..
+     mergeCloseModules: Merging modules whose distance is less than 0.25
+       Calculating new MEs...
+
+⠹ |         83 | topic-notebook-contracts                                       
+✔ |         84 | topic-notebook-contracts [6.6s]
+
+⠏ |          0 | topic-scientific-contracts                                     
+⠙ |         42 | topic-scientific-contracts                                     
+⠸ |         44 | topic-scientific-contracts                                     
+✔ |         51 | topic-scientific-contracts [1.1s]
+
+⠏ |          0 | wgcna-correctness                                              
+⠸ |         64 | wgcna-correctness                                              
+✔ |         93 | wgcna-correctness
+
+══ Results ═════════════════════════════════════════════════════════════════════
+Duration: 46.3 s
+
+[ FAIL 0 | WARN 4 | SKIP 0 | PASS 1680 ]

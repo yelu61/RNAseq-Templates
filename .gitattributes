@@ -1,0 +1,5 @@
+# Preserve byte-for-byte R console evidence, including padded printed tables.
+references/validation/**/*.log -whitespace
+references/validation/**/sessionInfo.txt -whitespace
+references/validation/**/notebook-warnings.csv -whitespace
+environment/sessionInfo.txt -whitespace
