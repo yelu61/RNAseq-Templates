@@ -224,7 +224,7 @@ general_stage_code <- list(
             title = paste(toupper(db), "ORA themes", tier),
             subtitle = paste(tier, "|", threshold_p_column(THRESHOLD_GRID[THRESHOLD_GRID$name == tier, ], DEG_PVALUE_COLUMN)),
             theme_defs = default_enrichment_themes(),
-            ontology_filter = if (db == "go") "BP" else NULL, top_n = 4)
+            ontology_filter = if (db == "go") "BP" else NULL, top_n = 3)
         }
         record_general_job("ora", threshold = tier, artifact = paste(db, "theme_map"),
           status = if (db == "kegg" && !RUN_KEGG) "disabled" else if (file.exists(filename)) "completed" else "empty",
@@ -342,13 +342,13 @@ general_stage_code <- list(
       plot_theme_dotheatmap_from_results(go_gsea_map, filename = file.path(theme_outdir, "Theme_dotheatmap_GO_GSEA.pdf"),
                                          title = "GO GSEA Biological Themes",
                                          subtitle = "GO-BP GSEA | top terms per theme",
-                                         theme_defs = theme_defs, ontology_filter = "BP", top_n = 4)
+                                         theme_defs = theme_defs, ontology_filter = "BP", top_n = 3)
     }
     if (length(kegg_gsea_map) >= 1) {
       plot_theme_dotheatmap_from_results(kegg_gsea_map, filename = file.path(theme_outdir, "Theme_dotheatmap_KEGG_GSEA.pdf"),
                                          title = "KEGG GSEA Pathway Themes",
                                          subtitle = "KEGG GSEA | top terms per theme",
-                                         theme_defs = theme_defs, ontology_filter = NULL, top_n = 4)
+                                         theme_defs = theme_defs, ontology_filter = NULL, top_n = 3)
     }
 
     # ---- Single-term GSEA figures ----

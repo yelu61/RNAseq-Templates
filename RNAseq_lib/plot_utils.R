@@ -1827,11 +1827,10 @@ plot_theme_dotheatmap_pdf <- function(plot_df,
 
   if (is.null(height)) {
     label_lines <- nchar(gsub("[^\n]", "", levels(plot_df$label))) + 1L
-    n_single <- sum(label_lines == 1L)
-    n_multi <- sum(label_lines > 1L)
+    label_cost <- ifelse(label_lines == 1L, 0.17, 0.08 + 0.10 * label_lines)
     n_strips <- dplyr::n_distinct(plot_df$theme) +
       if (use_group_in_strip) dplyr::n_distinct(plot_df$figure_group) else 0L
-    height <- max(5.2, 0.17 * n_single + 0.27 * n_multi + 0.2 * n_strips + 1.5)
+    height <- max(5.2, sum(label_cost) + 0.2 * n_strips + 1.5)
   }
   if (!is.numeric(width) || length(width) != 1 || !is.finite(width) || width <= 0 ||
       !is.numeric(height) || length(height) != 1 || !is.finite(height) || height <= 0) {
@@ -1878,6 +1877,12 @@ plot_theme_dotheatmap_from_results <- function(result_map,
     return(invisible(NULL))
   }
   plot_df <- prepare_theme_dotplot_df(themed, comparison_col = comparison_col, top_n = top_n)
+  # Keep the x axis in the caller's comparison order: significance-sorted hits
+  # would otherwise set the factor order by first appearance.
+  map_levels <- intersect(names(result_map), unique(as.character(plot_df[[comparison_col]])))
+  if (length(map_levels) > 1 && setequal(map_levels, unique(as.character(plot_df[[comparison_col]])))) {
+    plot_df[[comparison_col]] <- factor(as.character(plot_df[[comparison_col]]), levels = map_levels)
+  }
   plot_theme_dotheatmap_pdf(
     plot_df, filename, title = title, subtitle = subtitle,
     comparison_col = comparison_col, width = width, height = height
