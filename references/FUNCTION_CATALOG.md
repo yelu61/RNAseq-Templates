@@ -528,3 +528,14 @@ job records accompany the delivery so absent/inapplicable plots remain explainab
 
 - `immune_gene_sets`
   Built-in 28-cell-type immune signature collection (Charoentong et al. 2017, human symbols) used as the default ssGSEA gene sets in the TME deconvolution template.
+
+## Wave 2 opt-in extensions (`omics-bundle-manifest/v1`, multi-contrast DEG & LOMO sensitivity)
+
+- `load_omics_bundle_manifest(manifest_path, collections = NULL, run_ora = TRUE, run_gsea = TRUE, verify_sha256 = TRUE)` (`enrichment_utils.R`)
+  Load an `Omics-Resources` pre-baked `omics-bundle-manifest/v1` JSON directly into a list accepted by `normalize_enrichment_collections()`, carrying `resource_id`, `version`, and optional SHA-256 checks.
+- `filter_display_gene_labels(df, symbol_col, status_col, expr_col)` (`plot_utils.R`)
+  Filter DEG labels to mapped, expressed symbols while excluding `Gm*`, `*Rik`, numeric IDs, and zero-expression artifacts.
+- `plot_deg_nine_quadrant(...)` / `plot_deg_3way_polar(...)` (`plot_utils.R`)
+  Bulk DEG 3x3 nine-quadrant and 3-way polar log2FC plots with mapped label filtering.
+- `leave_one_sample_out_gsva(score_mat, group, comparisons, pair_id = NULL)` / `plot_lomo_sensitivity_pdf(...)` (`pathway_utils.R`)
+  Compute and plot leave-one-sample-out GSVA score differences and Hedges' g sign stability.

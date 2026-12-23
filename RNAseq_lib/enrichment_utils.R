@@ -703,3 +703,62 @@ build_multi_comparison_enrich_df <- function(result_map,
   }
   out
 }
+
+# Opt-in loader for Omics-Resources pre-baked omics-bundle-manifest/v1 JSON.
+# Keeps RNAseq-Templates completely independent when no bundle manifest is used.
+load_omics_bundle_manifest <- function(manifest_path,
+                                       collections = NULL,
+                                       run_ora = TRUE,
+                                       run_gsea = TRUE,
+                                       verify_sha256 = TRUE) {
+  if (!is.character(manifest_path) || length(manifest_path) != 1L || !file.exists(manifest_path)) {
+    stop("Bundle manifest does not exist: ", manifest_path)
+  }
+  if (!requireNamespace("jsonlite", quietly = TRUE)) {
+    stop("Package 'jsonlite' is required to read omics-bundle-manifest/v1.")
+  }
+  manifest <- jsonlite::fromJSON(manifest_path, simplifyVector = FALSE)
+  if (!identical(manifest$schema, "omics-bundle-manifest/v1")) {
+    stop("Unsupported bundle manifest schema: ", as.character(manifest$schema))
+  }
+  bundle_dir <- dirname(normalizePath(manifest_path, mustWork = TRUE))
+  items <- manifest$collections
+  if (!length(items)) stop("Bundle manifest contains no collections.")
+
+  if (!is.null(collections)) {
+    want <- tolower(as.character(collections))
+    items <- Filter(function(x) tolower(x$name) %in% want, items)
+    if (!length(items)) stop("No matching collections found in bundle manifest.")
+  }
+
+  out <- list()
+  for (item in items) {
+    nm <- as.character(item$name)
+    rds_path <- file.path(bundle_dir, item$rds)
+    if (!file.exists(rds_path)) stop("Missing bundle RDS file: ", rds_path)
+    if (isTRUE(verify_sha256) && !is.null(item$rds_sha256) && nzchar(item$rds_sha256)) {
+      if (!requireNamespace("digest", quietly = TRUE)) {
+        stop("Package 'digest' is required for verify_sha256 = TRUE.")
+      }
+      actual <- unname(digest::digest(file = rds_path, algo = "sha256"))
+      if (!identical(actual, as.character(item$rds_sha256))) {
+        stop("SHA-256 mismatch for bundle collection ", nm, ": ", rds_path)
+      }
+    }
+    is_go <- grepl("^go_(bp|cc|mf)$", tolower(nm))
+    is_kegg <- grepl("^kegg", tolower(nm))
+    type <- if (is_go) "GO" else if (is_kegg) "KEGG" else "CUSTOM"
+    ontology <- if (is_go) toupper(sub("^go_", "", tolower(nm))) else "ALL"
+    out[[nm]] <- list(
+      type = type,
+      reference = rds_path,
+      ontology = ontology,
+      run_ora = isTRUE(run_ora),
+      run_gsea = isTRUE(run_gsea),
+      version = as.character(manifest$version),
+      resource_id = as.character(item$resource_id),
+      sha256 = as.character(item$rds_sha256)
+    )
+  }
+  out
+}

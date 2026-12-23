@@ -743,3 +743,119 @@ plot_gene_expression_pdf <- function(expr, genes, group, group_levels, group_col
   }
   invisible(NULL)
 }
+
+# Leave-one-sample-out (LOMO/LOSO) sensitivity analysis for GSVA/ssGSEA score matrices.
+leave_one_sample_out_gsva <- function(score_mat, group, comparisons, pair_id = NULL) {
+  score_mat <- .validate_feature_matrix(score_mat, "score_mat")
+  group <- as.character(.align_sample_vector(group, colnames(score_mat), "group"))
+  if (!is.null(pair_id)) {
+    pair_id <- as.character(.align_sample_vector(pair_id, colnames(score_mat), "pair_id"))
+  }
+  hedges_g <- function(x1, x2) {
+    n1 <- length(x1); n2 <- length(x2)
+    if (n1 < 2L || n2 < 2L) return(NA_real_)
+    s_pool <- sqrt(((n1 - 1) * stats::var(x1) + (n2 - 1) * stats::var(x2)) / (n1 + n2 - 2))
+    if (!is.finite(s_pool) || s_pool == 0) return(NA_real_)
+    j <- 1 - 3 / (4 * (n1 + n2) - 9)
+    ((mean(x1) - mean(x2)) / s_pool) * j
+  }
+
+  rows <- list()
+  for (comp in comparisons) {
+    if (length(comp) != 2L) stop("Each comparison must be c(group1, group2).")
+    g1 <- as.character(comp[1L]); g2 <- as.character(comp[2L])
+    comp_lbl <- paste0(g1, "_vs_", g2)
+    idx_all <- which(group %in% c(g1, g2))
+    for (gs in rownames(score_mat)) {
+      vals <- as.numeric(score_mat[gs, ])
+      x1_full <- vals[group == g1]; x2_full <- vals[group == g2]
+      full_diff <- mean(x1_full) - mean(x2_full)
+      full_g <- hedges_g(x1_full, x2_full)
+      for (drop_i in idx_all) {
+        if (!is.null(pair_id)) {
+          keep_mask <- pair_id != pair_id[drop_i]
+        } else {
+          keep_mask <- seq_along(group) != drop_i
+        }
+        x1 <- vals[keep_mask & group == g1]
+        x2 <- vals[keep_mask & group == g2]
+        if (!length(x1) || !length(x2)) next
+        lomo_diff <- mean(x1) - mean(x2)
+        lomo_g <- hedges_g(x1, x2)
+        rows[[length(rows) + 1L]] <- data.frame(
+          gene_set = gs,
+          comparison = comp_lbl,
+          dropped_sample = colnames(score_mat)[drop_i],
+          dropped_group = group[drop_i],
+          full_diff = full_diff,
+          lomo_diff = lomo_diff,
+          full_hedges_g = full_g,
+          lomo_hedges_g = lomo_g,
+          sign_preserved = is.finite(full_diff) && is.finite(lomo_diff) && sign(full_diff) == sign(lomo_diff),
+          stringsAsFactors = FALSE
+        )
+      }
+    }
+  }
+  if (!length(rows)) {
+    return(data.frame(
+      gene_set = character(), comparison = character(), dropped_sample = character(),
+      dropped_group = character(), full_diff = numeric(), lomo_diff = numeric(),
+      full_hedges_g = numeric(), lomo_hedges_g = numeric(), sign_preserved = logical(),
+      stringsAsFactors = FALSE
+    ))
+  }
+  out <- do.call(rbind, rows)
+  rownames(out) <- NULL
+  out
+}
+
+# Plot full vs leave-one-sample-out GSVA score-difference range per gene set and contrast.
+plot_lomo_sensitivity_pdf <- function(lomo_df,
+                                      filename,
+                                      title = "Leave-one-sample-out GSVA sensitivity",
+                                      width = 140,
+                                      height = 100) {
+  req <- c("gene_set", "comparison", "full_diff", "lomo_diff", "sign_preserved")
+  miss <- setdiff(req, names(lomo_df))
+  if (length(miss)) stop("Missing required columns in lomo_df: ", paste(miss, collapse = ", "))
+  if (!nrow(lomo_df)) stop("lomo_df is empty.")
+
+  agg <- do.call(rbind, lapply(split(lomo_df, list(lomo_df$comparison, lomo_df$gene_set), drop = TRUE), function(z) {
+    data.frame(
+      gene_set = z$gene_set[1L],
+      comparison = z$comparison[1L],
+      full_diff = z$full_diff[1L],
+      lomo_min = min(z$lomo_diff, na.rm = TRUE),
+      lomo_max = max(z$lomo_diff, na.rm = TRUE),
+      all_sign_preserved = all(z$sign_preserved, na.rm = TRUE),
+      stringsAsFactors = FALSE
+    )
+  }))
+  rownames(agg) <- NULL
+
+  p <- ggplot2::ggplot(agg, ggplot2::aes(y = gene_set)) +
+    ggplot2::geom_vline(xintercept = 0, linetype = "dashed", linewidth = 0.3, color = "#999999") +
+    ggplot2::geom_segment(
+      ggplot2::aes(x = lomo_min, xend = lomo_max, yend = gene_set),
+      linewidth = 0.8, color = "#B8C2CC"
+    ) +
+    ggplot2::geom_point(
+      data = lomo_df, ggplot2::aes(x = lomo_diff),
+      size = 1.1, alpha = 0.6, color = "#637B8C"
+    ) +
+    ggplot2::geom_point(
+      ggplot2::aes(x = full_diff, color = all_sign_preserved),
+      size = 2.4
+    ) +
+    ggplot2::scale_color_manual(
+      values = c("TRUE" = RNAseq_PALETTE$up, "FALSE" = RNAseq_PALETTE$down),
+      name = "Sign preserved"
+    ) +
+    ggplot2::facet_grid(comparison ~ ., scales = "free_y", space = "free_y") +
+    ggplot2::labs(x = "Mean GSVA score difference (LOMO range)", y = NULL, title = title) +
+    theme_publication()
+
+  save_pdf_plot(p, filename, width = width / 25.4, height = height / 25.4)
+  invisible(p)
+}

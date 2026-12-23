@@ -1952,3 +1952,180 @@ plot_theme_dotheatmap_from_results <- function(result_map,
     comparison_col = comparison_col, width = width, height = height
   )
 }
+
+# Filter candidate gene symbols for clean volcano/quadrant/polar auto-labeling.
+# Excludes unmapped rows (when status_col is supplied), Gm*/Rik clones, numeric IDs,
+# and zero-expression readthrough artifacts (when expr_col is supplied).
+filter_display_gene_labels <- function(df,
+                                       symbol_col = "gene_symbol",
+                                       status_col = "annotation_status",
+                                       expr_col = NULL) {
+  if (!is.data.frame(df) || !symbol_col %in% names(df)) {
+    stop("df must be a data.frame containing ", symbol_col, ".")
+  }
+  sym <- as.character(df[[symbol_col]])
+  keep <- !is.na(sym) & nzchar(trimws(sym)) &
+    !grepl("^Gm[0-9]+", sym) &
+    !grepl("Rik$", sym) &
+    !grepl("^[0-9]+$", sym)
+  if (!is.null(status_col) && status_col %in% names(df)) {
+    keep <- keep & tolower(as.character(df[[status_col]])) == "mapped"
+  }
+  if (!is.null(expr_col) && expr_col %in% names(df)) {
+    ex <- suppressWarnings(as.numeric(df[[expr_col]]))
+    keep <- keep & is.finite(ex) & ex > 0
+  }
+  keep
+}
+
+# Bulk DEG 3x3 nine-quadrant plot comparing two contrasts on log2FC and adjusted P.
+plot_deg_nine_quadrant <- function(df,
+                                   x_col,
+                                   y_col,
+                                   padj_x_col,
+                                   padj_y_col,
+                                   symbol_col = "gene_symbol",
+                                   status_col = "annotation_status",
+                                   lfc_cutoff = 1,
+                                   padj_cutoff = 0.05,
+                                   top_n_label = 12L,
+                                   x_lab = "Contrast A log2FC",
+                                   y_lab = "Contrast B log2FC",
+                                   title = NULL,
+                                   filename = NULL,
+                                   width = 135,
+                                   height = 115) {
+  req <- c(x_col, y_col, padj_x_col, padj_y_col)
+  miss <- setdiff(req, names(df))
+  if (length(miss)) stop("Missing required columns: ", paste(miss, collapse = ", "))
+
+  d <- df
+  d$.x <- as.numeric(d[[x_col]])
+  d$.y <- as.numeric(d[[y_col]])
+  d$.px <- as.numeric(d[[padj_x_col]])
+  d$.py <- as.numeric(d[[padj_y_col]])
+  d <- d[is.finite(d$.x) & is.finite(d$.y), , drop = FALSE]
+  if (!nrow(d)) stop("No finite DEG log2FC pairs to plot.")
+
+  cls_x <- ifelse(is.finite(d$.px) & d$.px < padj_cutoff & d$.x >= lfc_cutoff, "Up",
+           ifelse(is.finite(d$.px) & d$.px < padj_cutoff & d$.x <= -lfc_cutoff, "Down", "NS"))
+  cls_y <- ifelse(is.finite(d$.py) & d$.py < padj_cutoff & d$.y >= lfc_cutoff, "Up",
+           ifelse(is.finite(d$.py) & d$.py < padj_cutoff & d$.y <= -lfc_cutoff, "Down", "NS"))
+  d$.q9 <- paste(cls_x, cls_y, sep = "_")
+  d$.highlight <- ifelse(d$.q9 == "NS_NS", "NS",
+                  ifelse(d$.q9 %in% c("Up_Up", "Down_Down"), "Concordant",
+                  ifelse(d$.q9 %in% c("Up_Down", "Down_Up"), "Opposite", "Single-contrast")))
+
+  pal <- c(
+    "Concordant" = RNAseq_PALETTE$up,
+    "Opposite" = RNAseq_PALETTE$down,
+    "Single-contrast" = "#D98A2B",
+    "NS" = "#C9D2D9"
+  )
+  p <- ggplot2::ggplot(d, ggplot2::aes(x = .x, y = .y)) +
+    ggplot2::geom_hline(yintercept = c(-lfc_cutoff, lfc_cutoff), linetype = "dashed", linewidth = 0.28, color = "#999999") +
+    ggplot2::geom_vline(xintercept = c(-lfc_cutoff, lfc_cutoff), linetype = "dashed", linewidth = 0.28, color = "#999999") +
+    ggplot2::geom_point(ggplot2::aes(color = .highlight, alpha = ifelse(.highlight == "NS", 0.35, 0.85)), size = 0.9) +
+    ggplot2::scale_color_manual(values = pal, name = "Class") +
+    ggplot2::scale_alpha_identity() +
+    ggplot2::labs(x = x_lab, y = y_lab, title = title) +
+    theme_publication()
+
+  if (symbol_col %in% names(d) && top_n_label > 0L) {
+    eligible <- which(filter_display_gene_labels(d, symbol_col = symbol_col, status_col = status_col) & d$.highlight != "NS")
+    if (length(eligible)) {
+      mag <- sqrt(d$.x[eligible]^2 + d$.y[eligible]^2)
+      pick <- eligible[order(-mag)][seq_len(min(length(eligible), as.integer(top_n_label)))]
+      lab_d <- d[pick, , drop = FALSE]
+      lab_d$.sym <- as.character(lab_d[[symbol_col]])
+      if (requireNamespace("ggrepel", quietly = TRUE)) {
+        p <- p + ggrepel::geom_text_repel(
+          data = lab_d, ggplot2::aes(label = .sym),
+          size = 2.1, max.overlaps = 30, segment.size = 0.22, seed = 42
+        )
+      }
+    }
+  }
+  if (!is.null(filename)) {
+    save_pdf_plot(p, filename, width = width / 25.4, height = height / 25.4)
+  }
+  p
+}
+
+# Three-way DEG polar projection onto 2D axes (0, 120, 240 degrees).
+plot_deg_3way_polar <- function(df,
+                                lfc_a_col,
+                                lfc_b_col,
+                                lfc_c_col,
+                                symbol_col = "gene_symbol",
+                                status_col = "annotation_status",
+                                top_n_label = 12L,
+                                arm_labels = c("Arm A", "Arm B", "Arm C"),
+                                title = NULL,
+                                filename = NULL,
+                                width = 125,
+                                height = 115) {
+  req <- c(lfc_a_col, lfc_b_col, lfc_c_col)
+  miss <- setdiff(req, names(df))
+  if (length(miss)) stop("Missing required columns: ", paste(miss, collapse = ", "))
+
+  a <- as.numeric(df[[lfc_a_col]])
+  b <- as.numeric(df[[lfc_b_col]])
+  c_val <- as.numeric(df[[lfc_c_col]])
+  ok <- is.finite(a) & is.finite(b) & is.finite(c_val)
+  d <- df[ok, , drop = FALSE]
+  a <- a[ok]; b <- b[ok]; c_val <- c_val[ok]
+  if (!length(a)) stop("No finite 3-way log2FC values to plot.")
+
+  # Positive component projects along each arm's ray (0, 120, 240 deg).
+  ang <- c(0, 2 * pi / 3, 4 * pi / 3)
+  d$.px <- a * cos(ang[1]) + b * cos(ang[2]) + c_val * cos(ang[3])
+  d$.py <- a * sin(ang[1]) + b * sin(ang[2]) + c_val * sin(ang[3])
+  d$.mag <- sqrt(d$.px^2 + d$.py^2)
+  dom <- max.col(cbind(pmax(a, 0), pmax(b, 0), pmax(c_val, 0)), ties.method = "first")
+  d$.arm <- factor(arm_labels[dom], levels = arm_labels)
+  lim <- max(d$.mag, na.rm = TRUE) * 1.15
+  if (!is.finite(lim) || lim == 0) lim <- 1
+
+  rays <- data.frame(
+    xend = lim * 0.92 * cos(ang),
+    yend = lim * 0.92 * sin(ang),
+    lab = arm_labels,
+    lx = lim * 1.02 * cos(ang),
+    ly = lim * 1.02 * sin(ang),
+    stringsAsFactors = FALSE
+  )
+
+  p <- ggplot2::ggplot(d, ggplot2::aes(x = .px, y = .py)) +
+    ggplot2::geom_segment(
+      data = rays, ggplot2::aes(x = 0, y = 0, xend = xend, yend = yend),
+      inherit.aes = FALSE, linetype = "dashed", linewidth = 0.28, color = "#999999"
+    ) +
+    ggplot2::geom_point(ggplot2::aes(color = .arm), size = 0.9, alpha = 0.7) +
+    ggplot2::geom_text(
+      data = rays, ggplot2::aes(x = lx, y = ly, label = lab),
+      inherit.aes = FALSE, size = 2.4, fontface = "bold"
+    ) +
+    ggplot2::coord_fixed(ratio = 1, xlim = c(-lim * 1.1, lim * 1.1), ylim = c(-lim * 1.1, lim * 1.1)) +
+    ggplot2::labs(x = "Polar projection X", y = "Polar projection Y", title = title, color = "Dominant arm") +
+    theme_publication()
+
+  if (symbol_col %in% names(d) && top_n_label > 0L) {
+    eligible <- which(filter_display_gene_labels(d, symbol_col = symbol_col, status_col = status_col))
+    if (length(eligible)) {
+      pick <- eligible[order(-d$.mag[eligible])][seq_len(min(length(eligible), as.integer(top_n_label)))]
+      lab_d <- d[pick, , drop = FALSE]
+      lab_d$.sym <- as.character(lab_d[[symbol_col]])
+      if (requireNamespace("ggrepel", quietly = TRUE)) {
+        p <- p + ggrepel::geom_text_repel(
+          data = lab_d, ggplot2::aes(label = .sym),
+          size = 2.1, max.overlaps = 30, segment.size = 0.22, seed = 42
+        )
+      }
+    }
+  }
+  if (!is.null(filename)) {
+    save_pdf_plot(p, filename, width = width / 25.4, height = height / 25.4)
+  }
+  p
+}

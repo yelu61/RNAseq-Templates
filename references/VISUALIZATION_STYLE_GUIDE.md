@@ -92,3 +92,11 @@ may extend into that row's whitespace rather than distort the statistic or
 shrink text until unreadable. GSEA FDR annotations stay in a separate outer
 column on the bar's side, independently of term alignment.
 Check both directions, one-sided results, short bars and long/duplicate labels.
+
+## Cross-modality S1-S4 governance
+
+For stage-gated visualization caps (`S1` diagnostics -> `S2` unbiased summary ->
+`S3` isolated deep dive -> `S4` publication suite), Option B/C transparent dual-track
+main figures, cross-library Leading-Edge cluster audit dumbbells, and Clean-ZIP
+hygiene checks, see the sibling `Omics-Delivery` repository
+(`docs/VISUALIZATION_STYLE_GUIDE.md` and `docs/QUALITY_GATES.md`) when available.

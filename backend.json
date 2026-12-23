@@ -1,0 +1,23 @@
+{
+  "schema": "rnaseq-backend/v1",
+  "name": "RNAseq-Templates",
+  "runner": "templates/General/run_analysis.R",
+  "notebook": "notebooks/RNAseq_General.ipynb",
+  "topics": [
+    "General",
+    "Drug_Treatment",
+    "Genetic_Perturbation",
+    "Immune_Response",
+    "Time_Course",
+    "Tumor_Microenvironment"
+  ],
+  "handoffs_in": [
+    "bulk-rnaseq-handoff/v1",
+    "omics-bundle-manifest/v1"
+  ],
+  "extensions": [
+    "enrichment_bundles",
+    "deg_multicontrast_plots",
+    "lomo_gsva_sensitivity"
+  ]
+}
