@@ -53,9 +53,10 @@ general_stages <- function() c("input", "qc", "model", "thresholds", "deg_plots"
 }
 
 record_general_job <- function(module, comparison = "", threshold = "", artifact = "",
-                               status = "completed", reason = "") {
+                               status = "completed", reason = "", collection = "", direction = "") {
   env <- parent.frame()
-  env$jobs <- rbind(env$jobs, data.frame(module, comparison, threshold, artifact, status, reason))
+  env$jobs <- rbind(env$jobs, data.frame(module, comparison, threshold, collection,
+    direction, artifact, status, reason, stringsAsFactors = FALSE))
   invisible(status)
 }
 
@@ -67,6 +68,93 @@ record_general_job <- function(module, comparison = "", threshold = "", artifact
                names(values), values)))
   dir.create(file.path(workflow$run_dir, "0-Config"), showWarnings = FALSE)
   writeLines(lines, file.path(workflow$run_dir, "0-Config", "analysis_config_used.R"))
+  if (!is.null(e$HANDOFF_FILE)) {
+    receipt <- file.path(workflow$run_dir, "0-Config", "upstream_handoff.json")
+    if (!file.exists(receipt) && !file.copy(e$HANDOFF_FILE, receipt, overwrite = FALSE)) {
+      stop("Cannot record upstream handoff.")
+    }
+    if (!identical(unname(tools::md5sum(receipt)), unname(tools::md5sum(e$HANDOFF_FILE)))) {
+      stop("Recorded upstream handoff has changed.")
+    }
+  }
+}
+
+.general_check_interaction <- function(e) {
+  if (!is.logical(e$RUN_INTERACTION_LRT) || length(e$RUN_INTERACTION_LRT) != 1L ||
+      is.na(e$RUN_INTERACTION_LRT)) stop("RUN_INTERACTION_LRT must be TRUE or FALSE.")
+  if (is.null(e$INTERACTION_FACTOR)) {
+    if (length(e$INTERACTION_CONTRASTS) || e$RUN_INTERACTION_LRT ||
+        any(attr(terms(e$DESIGN_FORMULA), "order") > 1)) {
+      stop("Set INTERACTION_FACTOR and explicit INTERACTION_CONTRASTS for an interaction.")
+    }
+    return(invisible(NULL))
+  }
+  if (is.null(e$SAMPLE_METADATA_FILE)) stop("Interaction requires a sample metadata table.")
+  if (isTRUE(e$RUN_GSVA) || isTRUE(e$RUN_TME) || isTRUE(e$RUN_TF_ANALYSIS) ||
+      isTRUE(e$RUN_REVERSAL) || isTRUE(e$RUN_REVERSAL_DPM) || length(e$KEY_GENES)) {
+    stop("Interaction supports count contrasts, ORA and GSEA. Disable GSVA, TME, TF, reversal and set KEY_GENES <- character().")
+  }
+}
+
+.general_bind_handoff <- function(e, run_dir, lib_dir, default_input) {
+  if (is.null(e$HANDOFF_FILE)) return(invisible(NULL))
+  path <- e$HANDOFF_FILE
+  if (!is.character(path) || length(path) != 1L || is.na(path) || !nzchar(path)) {
+    stop("HANDOFF_FILE must point to one manifest.json.")
+  }
+  path <- path.expand(path)
+  if (!grepl("^(/|[A-Za-z]:)", path)) {
+    # The fresh run directory need not exist yet.
+    base <- run_dir
+    while (startsWith(path, "../")) {
+      base <- dirname(base)
+      path <- substring(path, 4L)
+    }
+    path <- file.path(base, path)
+  }
+  validator <- file.path(dirname(lib_dir), "tools", "bulk_handoff.py")
+  python <- Sys.which("python3")
+  if (!nzchar(python) || !file.exists(validator)) stop("HANDOFF_FILE requires python3 and tools/bulk_handoff.py.")
+  errors <- tempfile()
+  on.exit(unlink(errors), add = TRUE)
+  output <- suppressWarnings(system2(python, c("-I", shQuote(validator), "--manifest", shQuote(path)),
+                                      stdout = TRUE, stderr = errors))
+  if (!is.null(attr(output, "status"))) {
+    stop("Invalid bulk handoff. ", paste(readLines(errors, warn = FALSE), collapse = "\n"))
+  }
+  info <- jsonlite::fromJSON(paste(output, collapse = "\n"))
+  path <- normalizePath(path, mustWork = TRUE)
+  if (!identical(info$species, e$SPECIES)) stop("HANDOFF_FILE species conflicts with SPECIES.")
+  if (length(info$qc_warnings)) warning("Review upstream QC warnings for ", paste(info$qc_warnings, collapse = ", "))
+  files <- setNames(file.path(dirname(path), names(info$files)), names(info$files))
+  mappings <- c(INPUT_FILE = "counts.tsv", SAMPLE_METADATA_FILE = "samples.tsv",
+                FEATURE_ANNOTATION_FILE = "features.tsv")
+  for (key in names(mappings)) {
+    supplied <- e[[key]]
+    resolved <- files[[mappings[[key]]]]
+    if (!is.null(supplied) && !identical(supplied, resolved) &&
+        !(key == "INPUT_FILE" && identical(supplied, default_input))) {
+      stop("HANDOFF_FILE conflicts with ", key, ". Use one source of inputs.")
+    }
+    e[[key]] <- resolved
+  }
+  if (!is.null(e$COUNT_COLS) && !identical(e$COUNT_COLS, info$samples)) stop("COUNT_COLS conflicts with HANDOFF_FILE.")
+  e$HANDOFF_FILE <- path
+  e$handoff_validator <- validator
+  e$handoff_inputs <- c(upstream_handoff = path, files[setdiff(names(files), unname(mappings[1:2]))])
+  e$handoff_info <- info
+  e$INPUT_FORMAT <- "tsv"
+  e$SAMPLE_ID_COLUMN <- "sample"
+  e$COUNT_COLS <- info$samples
+  e$FEATURE_ID_COL <- e$GENE_NAME_COL <- "feature_id"
+  e$FEATURE_ID_TYPE <- info$feature_id_type
+  e$FEATURE_SYMBOL_COL <- "gene_symbol"
+  e$FEATURE_ENTREZ_COL <- e$BIOTYPE_COL <- NULL
+  e$TME_GENE_ID_COLUMN <- "feature_id"
+  e$TME_GENE_LENGTH_COLUMN <- "Length"
+  e$TME_GENE_LENGTH_UNIT <- "bp"
+  message("Validated ", info$schema, " run ", info$run_id, " (", info$genes, " features, ",
+          length(info$samples), " samples).")
 }
 
 create_general_workflow <- function(config_file, run_dir, lib_dir = Sys.getenv("RNASEQ_LIB_DIR")) {
@@ -85,15 +173,26 @@ create_general_workflow <- function(config_file, run_dir, lib_dir = Sys.getenv("
   e$source <- .general_source
   # Defaults and overrides are isolated from other notebooks/runs in this R session.
   sys.source(file.path(dirname(lib_dir), "templates", "General", "config.R"), envir = e)
+  default_input <- e$INPUT_FILE
   sys.source(config_file, envir = e)
   e$config_objects <- setdiff(ls(e, all.names = TRUE), c("source", "config_objects", "default_threshold_config", "default_row_p_col", "bad_col"))
   defaults <- list(RUN_ORA = TRUE, RUN_GSEA = TRUE, RUN_GSVA = TRUE, RUN_KEGG = TRUE,
-    GO_REFERENCE = NULL, KEGG_REFERENCE = NULL,
+    GO_REFERENCE = NULL, KEGG_REFERENCE = NULL, ENRICHMENT_COLLECTIONS = NULL,
+    ORA_UNIVERSE_MODE = "eligible_tested",
+    FEATURE_ID_COL = NULL, FEATURE_ID_TYPE = "symbol", FEATURE_SYMBOL_COL = NULL, FEATURE_ENTREZ_COL = NULL,
+    FEATURE_ANNOTATION_FILE = NULL,
     GROUP_COLORS = NULL, DESEQ_ALPHA = 0.1, ANALYSIS_SEED = 123L,
     TF_P_CUTOFF = 0.05, TF_ACTIVITY_DIFF_CUTOFF = 1.0,
+    RUN_REVERSAL = FALSE, REVERSAL_ANALYSES = list(), REVERSAL_NORMALIZATION_MARGIN = NULL,
+    RUN_REVERSAL_DPM = FALSE, REVERSAL_DPM_PADJ_CUTOFF = 0.05,
     SAMPLE_METADATA_FILE = NULL, SAMPLE_ID_COLUMN = "sample",
     TME_ALLOW_INTERVAL_LENGTH = FALSE)
   for (name in names(defaults)) if (!exists(name, e, inherits = FALSE)) e[[name]] <- defaults[[name]]
+  .general_bind_handoff(e, run_dir, lib_dir, default_input)
+  .general_check_interaction(e)
+  if (is.null(e$FEATURE_ID_COL)) e$FEATURE_ID_COL <- e$GENE_NAME_COL
+  e$FEATURE_ID_TYPE <- match.arg(e$FEATURE_ID_TYPE, c("symbol", "ensembl", "entrez", "other"))
+  e$GENE_NAME_COL <- e$FEATURE_ID_COL
   e$config_objects <- unique(c(e$config_objects, names(defaults)))
   if (exists("TF_LFC_CUTOFF", e, inherits = FALSE)) {
     warning("TF_LFC_CUTOFF is deprecated: it denotes a difference in activity NES, not log2 fold change.")
@@ -109,25 +208,64 @@ create_general_workflow <- function(config_file, run_dir, lib_dir = Sys.getenv("
     }
     value
   }
-  for (field in c("INPUT_FILE", "GO_REFERENCE", "KEGG_REFERENCE", "SAMPLE_METADATA_FILE")) {
+  for (field in c("INPUT_FILE", "GO_REFERENCE", "KEGG_REFERENCE", "SAMPLE_METADATA_FILE", "FEATURE_ANNOTATION_FILE")) {
     value <- e[[field]]
     if (is.list(value) && !is.data.frame(value)) value <- lapply(value, resolve_path) else value <- resolve_path(value)
     e[[field]] <- value
+  }
+  if (!is.null(e$ENRICHMENT_COLLECTIONS)) {
+    e$ENRICHMENT_COLLECTIONS <- lapply(e$ENRICHMENT_COLLECTIONS, function(item) {
+      if (!is.list(item)) return(item)
+      if (!is.null(item$reference) && is.character(item$reference) && length(item$reference) == 1L) {
+        item$reference <- resolve_path(item$reference)
+      }
+      item
+    })
   }
   e$lib_dir <- lib_dir
   e$config_path <- config_file
   e$file_arg <- file.path(dirname(lib_dir), "templates", "General", "run_analysis.R")
   e$invocation_dir <- run_dir
   e$jobs <- data.frame(module = character(), comparison = character(), threshold = character(),
-                      artifact = character(), status = character(), reason = character())
+                      collection = character(), direction = character(), artifact = character(),
+                      status = character(), reason = character())
   for (file in c("run_utils.R", "plot_utils.R", "io_utils.R", "data_utils.R", "deg_utils.R",
                  "enrichment_utils.R", "pathway_utils.R", "batch_utils.R", "design_utils.R", "report_utils.R")) {
     sys.source(file.path(lib_dir, file), envir = e)
+  }
+  if (!is.logical(e$RUN_REVERSAL) || length(e$RUN_REVERSAL) != 1L || is.na(e$RUN_REVERSAL)) {
+    stop("RUN_REVERSAL must be one non-missing logical value.")
+  }
+  if (!is.logical(e$RUN_REVERSAL_DPM) || length(e$RUN_REVERSAL_DPM) != 1L || is.na(e$RUN_REVERSAL_DPM)) {
+    stop("RUN_REVERSAL_DPM must be one non-missing logical value.")
+  }
+  if (!is.numeric(e$REVERSAL_DPM_PADJ_CUTOFF) || length(e$REVERSAL_DPM_PADJ_CUTOFF) != 1L ||
+      !is.finite(e$REVERSAL_DPM_PADJ_CUTOFF) || e$REVERSAL_DPM_PADJ_CUTOFF <= 0 ||
+      e$REVERSAL_DPM_PADJ_CUTOFF > 1) {
+    stop("REVERSAL_DPM_PADJ_CUTOFF must be one finite value in (0, 1].")
+  }
+  e$reversal_definitions <- e$validate_reversal_analyses(e$REVERSAL_ANALYSES, e$GROUP_LEVELS)
+  if (!is.null(e$REVERSAL_NORMALIZATION_MARGIN) &&
+      (!is.numeric(e$REVERSAL_NORMALIZATION_MARGIN) || length(e$REVERSAL_NORMALIZATION_MARGIN) != 1L ||
+       !is.finite(e$REVERSAL_NORMALIZATION_MARGIN) || e$REVERSAL_NORMALIZATION_MARGIN < 0)) {
+    stop("REVERSAL_NORMALIZATION_MARGIN must be NULL or one finite non-negative value.")
+  }
+  e$ORA_UNIVERSE_MODE <- match.arg(e$ORA_UNIVERSE_MODE, c("eligible_tested", "fixed"))
+  if (!is.null(e$ENRICHMENT_COLLECTIONS)) {
+    e$ENRICHMENT_COLLECTIONS <- e$normalize_enrichment_collections(e$ENRICHMENT_COLLECTIONS)
   }
   if (!is.null(e$SAMPLE_METADATA_FILE)) {
     metadata <- e$read_sample_metadata(e$SAMPLE_METADATA_FILE, sample_id_col = e$SAMPLE_ID_COLUMN,
                                       required_columns = "condition")
     if (!all(metadata$condition %in% e$GROUP_LEVELS)) stop("GROUP_LEVELS must include every condition in SAMPLE_METADATA_FILE.")
+    if (!is.null(e$HANDOFF_FILE) && "patient_id" %in% names(metadata) &&
+        anyDuplicated(stats::na.omit(metadata$patient_id)) && !"patient_id" %in% all.vars(e$DESIGN_FORMULA)) {
+      if (!"pair_id" %in% names(metadata) || anyNA(metadata$patient_id) || anyNA(metadata$pair_id) ||
+          !identical(match(metadata$patient_id, unique(metadata$patient_id)),
+                     match(metadata$pair_id, unique(metadata$pair_id)))) {
+        stop("Repeated patient_id requires an explicit patient design or matching pair_id blocks.")
+      }
+    }
     e$SAMPLE_NAMES <- setNames(rownames(metadata), rownames(metadata))
     e$GROUPS <- setNames(metadata$condition, rownames(metadata))
     e$BATCH_VECTOR <- if ("batch" %in% names(metadata)) setNames(metadata$batch, rownames(metadata)) else NULL
@@ -153,10 +291,13 @@ create_general_workflow <- function(config_file, run_dir, lib_dir = Sys.getenv("
   wf$code <- code$general_stage_code
   wf$status <- data.frame(stage = general_stages(), status = "pending", reason = "",
                           stringsAsFactors = FALSE)
-  reference_files <- unlist(lapply(list(e$GO_REFERENCE, e$KEGG_REFERENCE), function(x) {
+  collection_references <- if (is.null(e$ENRICHMENT_COLLECTIONS)) list() else
+    lapply(e$ENRICHMENT_COLLECTIONS, function(x) if (is.list(x)) x$reference else NULL)
+  reference_files <- unlist(lapply(c(list(e$GO_REFERENCE, e$KEGG_REFERENCE), collection_references), function(x) {
     if (is.character(x)) x else if (is.list(x) && !is.data.frame(x)) unlist(Filter(is.character, x)) else character()
   }))
-  source_files <- unique(c(config_file, e$INPUT_FILE, e$SAMPLE_METADATA_FILE, pipeline,
+  source_files <- unique(c(config_file, e$INPUT_FILE, e$SAMPLE_METADATA_FILE, e$FEATURE_ANNOTATION_FILE, pipeline,
+    e$handoff_inputs, e$handoff_validator,
     file.path(dirname(lib_dir), "templates", "General", "config.R"),
     list.files(file.path(dirname(lib_dir), "reports"), "[.](qmd|Rmd)$", full.names = TRUE),
     list.files(file.path(lib_dir, "resources"), recursive = TRUE, full.names = TRUE),
@@ -206,7 +347,7 @@ run_general_stage <- function(workflow, stage) {
   }
   dependencies <- list(input = character(), qc = "input", model = "qc", thresholds = "model",
     deg_plots = "thresholds", ora = "thresholds", gsea = "model", gsva = "qc",
-    single_genes = "model", overlap = "thresholds", tf = "qc", tme = "input",
+    single_genes = "model", overlap = c("thresholds", "qc"), tf = "qc", tme = "input",
     report = setdiff(general_stages(), c("report", "finalize")),
     finalize = setdiff(general_stages(), "finalize"))
   deps <- match(dependencies[[stage]], workflow$status$stage)
@@ -292,7 +433,7 @@ show_general_stage <- function(workflow, stage, max_figures = 4L) {
   patterns <- c(input = "Raw_count|Sample_QC|raw_counts|Filter_retention", qc = "PCA|Sample_distance|Batch_",
     deg_plots = "Volcano|Heatmap_top|DEG_.*summary", ora = "ORA|compareCluster",
     gsea = "/GSEA/", gsva = "GSVA", single_genes = "SingleGene|CustomGeneSets|Heatmap_key",
-    overlap = "overlap", tf = "TF", tme = "4-TME")
+    overlap = "overlap|Reversal", tf = "TF", tme = "4-TME")
   if (!stage %in% names(patterns)) return(invisible(jobs))
   files <- list.files(workflow$run_dir, "[.]pdf$", recursive = TRUE, full.names = TRUE)
   files <- files[grepl(patterns[[stage]], files)]
@@ -325,11 +466,37 @@ load_general_workflow <- function(run_dir, verify = TRUE) {
   wf
 }
 
+.general_derivative_plan <- function(overrides) {
+  affected <- c("report", "finalize")
+  if (any(overrides %in% c("THRESHOLD_GRID", "DEFAULT_THRESHOLD", "DEG_PVALUE_COLUMN", "DEG_LFC_COLUMN"))) {
+    affected <- c(affected, "thresholds", "deg_plots", "ora", "overlap")
+  }
+  if ("KEY_GENES" %in% overrides) affected <- c(affected, "single_genes")
+  if ("custom_gene_sets" %in% overrides) affected <- c(affected, "gsva", "single_genes")
+  if ("GROUP_COLORS" %in% overrides) affected <- c(affected, "deg_plots", "single_genes", "gsva")
+  if (any(overrides %in% c("RUN_REVERSAL", "REVERSAL_ANALYSES", "REVERSAL_NORMALIZATION_MARGIN",
+                           "RUN_REVERSAL_DPM", "REVERSAL_DPM_PADJ_CUTOFF"))) {
+    affected <- c(affected, "overlap")
+  }
+  if (any(overrides %in% c("RUN_ORA", "GO_REFERENCE", "KEGG_REFERENCE", "ENRICHMENT_COLLECTIONS", "ORA_UNIVERSE_MODE", "RUN_KEGG"))) {
+    affected <- c(affected, "ora")
+  }
+  if (any(overrides %in% c("RUN_GSEA", "GO_REFERENCE", "KEGG_REFERENCE", "ENRICHMENT_COLLECTIONS", "RUN_KEGG"))) {
+    affected <- c(affected, "gsea")
+  }
+  if ("RUN_GSVA" %in% overrides) affected <- c(affected, "gsva")
+  unique(affected)
+}
+
 derive_general_workflow <- function(run_dir, output_dir, overrides = list()) {
   wf <- load_general_workflow(run_dir)
   if (wf$status$status[wf$status$stage == "finalize"] != "completed") stop("Source workflow is not complete.")
   allowed <- c("THRESHOLD_GRID", "DEFAULT_THRESHOLD", "DEG_PVALUE_COLUMN", "DEG_LFC_COLUMN",
-    "KEY_GENES", "custom_gene_sets", "GROUP_COLORS", "REPORT_TITLE")
+    "KEY_GENES", "custom_gene_sets", "GROUP_COLORS", "REPORT_TITLE",
+    "RUN_ORA", "RUN_GSEA", "RUN_GSVA", "RUN_KEGG", "GO_REFERENCE", "KEGG_REFERENCE",
+    "ENRICHMENT_COLLECTIONS", "ORA_UNIVERSE_MODE", "RUN_REVERSAL",
+    "REVERSAL_ANALYSES", "REVERSAL_NORMALIZATION_MARGIN", "RUN_REVERSAL_DPM",
+    "REVERSAL_DPM_PADJ_CUTOFF")
   if (!length(overrides) || is.null(names(overrides)) || any(!names(overrides) %in% allowed)) {
     stop("Supply named derivative overrides only; input/design/model changes require a new analysis.")
   }
@@ -344,19 +511,59 @@ derive_general_workflow <- function(run_dir, output_dir, overrides = list()) {
   wf$data$PARENT_RUN_ID <- basename(wf$parent_run)
   wf$data$RUN_CHANGE_NOTE <- paste("Derived stages:", paste(names(overrides), collapse = ", "))
   for (name in names(overrides)) wf$data[[name]] <- overrides[[name]]
+  .general_check_interaction(wf$data)
+  if (!is.logical(wf$data$RUN_REVERSAL) || length(wf$data$RUN_REVERSAL) != 1L || is.na(wf$data$RUN_REVERSAL)) {
+    stop("RUN_REVERSAL must be one non-missing logical value.")
+  }
+  if (!is.logical(wf$data$RUN_REVERSAL_DPM) || length(wf$data$RUN_REVERSAL_DPM) != 1L || is.na(wf$data$RUN_REVERSAL_DPM)) {
+    stop("RUN_REVERSAL_DPM must be one non-missing logical value.")
+  }
+  if (!is.numeric(wf$data$REVERSAL_DPM_PADJ_CUTOFF) || length(wf$data$REVERSAL_DPM_PADJ_CUTOFF) != 1L ||
+      !is.finite(wf$data$REVERSAL_DPM_PADJ_CUTOFF) || wf$data$REVERSAL_DPM_PADJ_CUTOFF <= 0 ||
+      wf$data$REVERSAL_DPM_PADJ_CUTOFF > 1) {
+    stop("REVERSAL_DPM_PADJ_CUTOFF must be one finite value in (0, 1].")
+  }
+  wf$data$reversal_definitions <- wf$data$validate_reversal_analyses(
+    wf$data$REVERSAL_ANALYSES, wf$data$GROUP_LEVELS
+  )
+  if (!is.null(wf$data$REVERSAL_NORMALIZATION_MARGIN) &&
+      (!is.numeric(wf$data$REVERSAL_NORMALIZATION_MARGIN) || length(wf$data$REVERSAL_NORMALIZATION_MARGIN) != 1L ||
+       !is.finite(wf$data$REVERSAL_NORMALIZATION_MARGIN) || wf$data$REVERSAL_NORMALIZATION_MARGIN < 0)) {
+    stop("REVERSAL_NORMALIZATION_MARGIN must be NULL or one finite non-negative value.")
+  }
+  resolve_override_path <- function(value) {
+    if (is.character(value) && length(value) == 1L && !is.na(value)) {
+      value <- normalizePath(path.expand(value), mustWork = TRUE)
+    }
+    value
+  }
+  for (field in intersect(c("GO_REFERENCE", "KEGG_REFERENCE"), names(overrides))) {
+    value <- wf$data[[field]]
+    if (is.list(value) && !is.data.frame(value)) value <- lapply(value, resolve_override_path) else value <- resolve_override_path(value)
+    wf$data[[field]] <- value
+  }
+  if ("ENRICHMENT_COLLECTIONS" %in% names(overrides) && !is.null(wf$data$ENRICHMENT_COLLECTIONS)) {
+    wf$data$ENRICHMENT_COLLECTIONS <- lapply(wf$data$ENRICHMENT_COLLECTIONS, function(item) {
+      if (is.list(item) && !is.null(item$reference)) item$reference <- resolve_override_path(item$reference)
+      item
+    })
+    wf$data$ENRICHMENT_COLLECTIONS <- wf$data$normalize_enrichment_collections(wf$data$ENRICHMENT_COLLECTIONS)
+  }
+  wf$data$ORA_UNIVERSE_MODE <- match.arg(wf$data$ORA_UNIVERSE_MODE, c("eligible_tested", "fixed"))
+  collection_references <- if (is.null(wf$data$ENRICHMENT_COLLECTIONS)) list() else
+    lapply(wf$data$ENRICHMENT_COLLECTIONS, function(x) x$reference)
+  new_reference_files <- unlist(lapply(c(list(wf$data$GO_REFERENCE, wf$data$KEGG_REFERENCE), collection_references), function(x) {
+    if (is.character(x)) x else if (is.list(x) && !is.data.frame(x)) unlist(Filter(is.character, x)) else character()
+  }))
+  new_reference_files <- unique(new_reference_files[file.exists(new_reference_files)])
+  if (length(new_reference_files)) wf$source_md5[new_reference_files] <- tools::md5sum(new_reference_files)
   .general_validate_thresholds(wf$data)
   th <- wf$data$THRESHOLD_GRID[wf$data$THRESHOLD_GRID$name == wf$data$DEFAULT_THRESHOLD, , drop = FALSE]
   if (nrow(th) != 1L) stop("DEFAULT_THRESHOLD must identify one threshold.")
   wf$data$DEG_P_CUTOFF <- wf$data$PADJ_THRESH <- th$p_cutoff
   wf$data$DEG_LFC_CUTOFF <- wf$data$LOG2FC_THRESH <- th$log2fc
   wf$data$DEFAULT_DEG_PVALUE_COLUMN <- wf$data$threshold_p_column(th, wf$data$DEG_PVALUE_COLUMN)
-  affected <- c("report", "finalize")
-  if (any(names(overrides) %in% c("THRESHOLD_GRID", "DEFAULT_THRESHOLD", "DEG_PVALUE_COLUMN", "DEG_LFC_COLUMN"))) {
-    affected <- c(affected, "thresholds", "deg_plots", "ora", "overlap")
-  }
-  if ("KEY_GENES" %in% names(overrides)) affected <- c(affected, "single_genes")
-  if ("custom_gene_sets" %in% names(overrides)) affected <- c(affected, "gsva", "single_genes")
-  if ("GROUP_COLORS" %in% names(overrides)) affected <- c(affected, "deg_plots", "single_genes", "gsva")
+  affected <- .general_derivative_plan(names(overrides))
   wf$data$REUSE_GSVA_SCORES <- "GROUP_COLORS" %in% names(overrides) && !"custom_gene_sets" %in% names(overrides)
   wf$affected_stages <- unique(affected)
   wf$status$status <- "reused"

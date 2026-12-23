@@ -8,6 +8,10 @@
 
 ## 用法
 
+人源肿瘤小鼠移植模型见[双物种 General 联合分析](../../references/XENOGRAFT.md)。
+先分别拟合 human graft 和 mouse host，再由分析 skill 通过本目录的
+`xenograft.R` 核对同一批动物的效应、通路及配体–受体候选。
+
 固定 backend 版本，只复制并修改 `config.R`：输入路径、样本、分组、比较、
 配对/批次、阈值、基因集和 `KEY_GENES`。真实项目不复制 runner、共享 helper
 或标准补图/打包脚本。推荐使用绝对输入路径并显式声明输出目录。
@@ -36,6 +40,47 @@ Rscript /path/to/pinned/RNAseq-Templates/templates/General/run_analysis.R \
 命令形式是 `run_analysis.R CONFIG [RUN_DIR]`；省略第二个参数时，以调用目录
 作为输出位置。`load_general_workflow(run_dir)` 可读取保存的 checkpoint，并
 核对输入、配置和后端校验和。更换样本、输入或统计设计时新建完整分析。
+
+<a id="general-handoff"></a>
+
+## 从双端 FASTQ 接入 General
+
+已有矩阵的项目保持 `HANDOFF_FILE <- NULL`。双端 bulk FASTQ 由
+`bulk-rnaseq-upstream` 或 Upstream-Pipelines 的 HISAT2/featureCounts 流程处理。
+启用上游配置中的五项 `HANDOFF_*`、MultiQC 和链特异性证据后，保留完整的
+`handoff/` 目录。只复制 `manifest.json` 无法重跑。
+
+从 RNAseq-Templates 根目录先验证交接包。该模式需要 Python 3.9+ 和 R 包 `jsonlite`。
+
+```bash
+python3 tools/bulk_handoff.py --manifest /project/upstream/handoff/manifest.json
+```
+
+例如，样本表使用 `Control` 和 `Treatment`，同一受试者的两个样本共享一个
+`pair_id`。先检查 `sample_qc.tsv`、MultiQC、样本与受试者对应关系，再按需调整以下项目配置。
+
+```r
+HANDOFF_FILE <- "/project/upstream/handoff/manifest.json"
+SPECIES <- "human"
+GROUP_LEVELS <- c("Control", "Treatment")
+COMPARISONS <- list(c("Treatment_vs_Control", "Treatment", "Control"))
+DESIGN_FORMULA <- ~ pair_id + condition
+RUN_ORA <- RUN_GSEA <- RUN_GSVA <- RUN_TME <- RUN_TF_ANALYSIS <- FALSE
+KEY_GENES <- character()
+```
+
+独立样本没有 `pair_id` 时使用 `~ condition`，有批次时按设计审查后选用加性公式。
+重复患者需要在设计中显式建模 `patient_id` 或提供与之对应的配对块。
+按问题另行开启富集、逆转等模块。临床或技术重复仍需核对独立实验单位。
+
+按上节运行 CLI 或 notebook。相对路径从 `RUN_DIR` 解析。
+`counts.tsv`、`samples.tsv` 和 `features.tsv` 决定计数、样本顺序、稳定 ID、展示名及
+外显子长度。不要另外指定冲突的矩阵、样本表、注释或列选择。交接包不含 biotype，
+因此不会使用模板默认的 protein_coding 筛选。物种或输入文件有冲突时停止运行。
+
+保存并核对 `0-Config/upstream_handoff.json`、`run_inputs.csv` 和
+`0-Config/design_matrix.csv`。技能执行时另在分析规范里配置 `inputs.handoff`，
+其路径相对规范文件解析。详见[交接契约与跨仓测试](../../references/GENERAL_WORKFLOW.md#bulk-rnaseq-handoff-v1)。
 
 ## 真实项目推荐目录
 
@@ -80,8 +125,10 @@ General 的在线 KEGG 参考未留存，因此不满足完整条件。`duplicat
 表中 `sample`（或指定 ID 列）必须与计数矩阵列名精确对应，`condition` 必填；
 `pair_id`、`batch` 和其他协变量按样本 ID 对齐。该表存在时覆盖配置中的
 `SAMPLE_NAMES/GROUPS/PAIR_ID/BATCH_VECTOR`；样本名重命名应在交付输入前明确完成。
-例如 `DESIGN_FORMULA <- ~ batch + age + condition`。仅支持可估计的加性条件比较，
-缺变量、秩亏、没有残差自由度、交互项或变换项会停止，不能静默降级。
+例如 `DESIGN_FORMULA <- ~ batch + age + condition`。默认只接受可估计的加性条件比较。
+可显式配置一个分类交互项、各对比的水平权重与可选的整体 LRT，详见
+[锁定执行、外部矩阵和配对交互示例](../../references/PRODUCTION_GENERAL.md)。
+缺变量、秩亏、没有残差自由度、未声明的交互或变换项会停止。
 `pair_id` 存在时进入配对设计；同组比较及重名比较无效。
 实际样本、设计矩阵和对比权重保存在 `0-Config/`。
 
@@ -98,6 +145,8 @@ RunReview 的新衍生分析也继承已保存设计；不改变原 run。
 | `RUN_KEGG` | 显式启停 KEGG ORA/GSEA | 在线服务或配置的冻结参考 |
 | `RUN_TF_ANALYSIS` | DoRothEA/VIPER 转录因子活性 | dorothea, viper, limma；前两者需额外安装，默认安装脚本未包含 |
 | `RUN_TME` | 肿瘤微环境去卷积（ESTIMATE / IOBR / ssGSEA)，输出到 `4-TME/` | 按子开关需要 IOBR、estimate、GSVA；小鼠默认使用本地 babelgene |
+| `RUN_REVERSAL` | 三组 normal/disease/intervention 表达逆转候选筛选 | `REVERSAL_ANALYSES` 中的三组定义和三个方向正确的 `COMPARISONS` |
+| `RUN_REVERSAL_DPM` | 使用 ActivePathways/DPM 做无单比较硬阈值的方向性逆转排序 | 项目安装脚本或 `environment/renv.lock` 中的 ActivePathways、同一组逆转定义和三个方向正确的 `COMPARISONS` |
 | `RUN_COMPARECLUSTER` | 每个阈值执行适用的 compareCluster 富集比较 | 至少两个适用基因集合 |
 | `EXPORT_EXCEL` | 导出多阈值 DEG 到 `1-DEG/DEG_results.xlsx` | openxlsx |
 | `GENERATE_HTML_REPORT` | 渲染统一 HTML 报告 | quarto CLI 或 rmarkdown |
@@ -108,6 +157,64 @@ all/up/down、常规富集图、主题图、已启用的 compareCluster 和适�
 层保持探索性解释，但同样完整执行。没有 DEG/富集条目时保留空表和状态；
 接口调用失败单独记录为失败。QC、模型、全基因统计与全排序 GSEA 不按
 筛选阈值重复执行。
+
+### 三组表达逆转分析
+
+为正常组、疾病组和干预组设置 `RUN_REVERSAL <- TRUE`，并定义一个或多个
+`REVERSAL_ANALYSES`。
+
+```r
+COMPARISONS <- list(
+  c("Disease_vs_Normal",       "Disease",      "Normal"),
+  c("Intervention_vs_Disease", "Intervention", "Disease"),
+  c("Intervention_vs_Normal",  "Intervention", "Normal")
+)
+REVERSAL_ANALYSES <- list(
+  list(name = "intervention_rescue", normal = "Normal",
+       disease = "Disease", intervention = "Intervention")
+)
+```
+
+每个阈值都会写入 `1-DEG/reversal/<analysis>/<threshold>/`，并在
+`3-Visualization/<threshold>/Reversal/<analysis>/` 生成四象限图和候选热图。
+候选基于疾病效应与干预效应的相反方向及两项阈值筛选。
+`REVERSAL_NORMALIZATION_MARGIN` 可提供预先设定的 log2FC 界值，用于标记
+`near_normal_estimate`。交集筛选属于候选证据，不能单独证明等价或机制。
+
+### ActivePathways/DPM 无硬阈值逆转分析
+
+设置 `RUN_REVERSAL_DPM <- TRUE` 后，General 会在同一个 `overlap` 阶段调用
+ActivePathways 的 DPM 方法。DPM 使用 `Disease vs Normal` 和
+`Intervention vs Disease` 的原始 DESeq2 `pvalue` 及 log2FC，约束向量固定为
+`c(1, -1)`，表示两个效应应当方向相反。单比较的 P 值和 LFC 不设筛选阈值，合并后的 P 值再做 BH 校正。候选视图使用
+`REVERSAL_DPM_PADJ_CUTOFF` 和方向一致性，完整排序表会保留所有可用基因。
+
+```r
+RUN_REVERSAL_DPM <- TRUE
+REVERSAL_DPM_PADJ_CUTOFF <- 0.05
+```
+
+结果写入 `1-DEG/reversal_dpm/<analysis>/`，并在
+`3-Visualization/Reversal/<analysis>/` 生成 DPM 四象限图。ActivePathways
+已纳入项目安装脚本和 `environment/renv.lock`。运行开关打开而旧环境缺少
+依赖时，流程会明确失败。
+
+### 稳定 ID、symbol 展示和多集合富集
+
+`FEATURE_ID_COL` 是进入 DESeq2 的唯一稳定键；`FEATURE_ID_TYPE` 明确该键是
+`symbol`、`ensembl`、`entrez` 还是其他类型；`FEATURE_SYMBOL_COL` 只负责
+图、GSVA 和富集标签。这些字段不会互相覆盖。全基因 DEG 表同时保留
+`feature_id`、`gene_symbol`、`entrez_id` 和映射状态；同一 symbol 对应多个
+feature 时，只在模型拟合后的 VST 展示矩阵中按平均表达选择代表项。若 counts
+第一列本身就是 symbol，设置 `FEATURE_ID_TYPE <- "symbol"`（默认值）；若为
+Ensembl ID，必须设置 `FEATURE_ID_TYPE <- "ensembl"` 并提供 symbol 注释列或文件。
+
+需要 GO、Reactome、KEGG、Hallmark 等同批分析时，在项目 config 中声明命名的
+`ENRICHMENT_COLLECTIONS`。每项提供冻结的 Entrez TERM2GENE/GSON/RDS 参考及
+版本；`type` 为 `GO`、`KEGG` 或 `CUSTOM`。这会生成完整的
+`ORA_collection_status.csv`（阈值×比较×集合×all/up/down）和
+`GSEA_collection_status.csv`（比较×集合），并把参考快照及校验和写入 run。
+保持 `ENRICHMENT_COLLECTIONS <- NULL` 时继续使用原 GO/KEGG 分支。
 
 **TME 特别注意**：去卷积用 TPM，不能从 VST 还原。`RUN_TME=TRUE` 会重新读取全量原输入，保留最终纳入的样本，先用全部特征及匹配长度计算 TPM，再做 symbol/同源映射；DEG 和 biotype 过滤不再改变 TPM 分母。`TME_GENE_ID_COLUMN` 可指定唯一稳定 ID，默认优先 `gene_id/Geneid`，否则用 `GENE_NAME_COL`：
 - 有长度列 → 设 `TME_GENE_LENGTH_COLUMN <- "gene_length"`;
@@ -168,7 +275,8 @@ Rscript /path/to/backend/tools/export_results.R \
 交付相对路径，例如 `主要比较/差异表达.pdf`。未列出的文件保持默认位置，
 来源记录保持完整，不触发任何统计重算。R 接口对应 `export_results(..., layout = layout)`。
 
-`workflow_status.csv` 记录全部阶段，ORA 另有 `ORA_job_status.csv`。失败、
+`workflow_status.csv` 记录全部阶段；ORA/GSEA 分别使用 legacy job status 或
+collection status 表记录每个任务。失败、
 未完成或缺少必要状态时不能导出为完成交付；`empty`、`not_applicable`、
 `disabled` 保留真实含义。运行成功不替代科学审阅。旧 run 没有新状态记录时，
 不能补造状态以绕过验收。

@@ -21,6 +21,7 @@
 "e1071",TRUE
 "future",TRUE
 "furrr",TRUE
+"ActivePathways",TRUE
 "BiocManager",TRUE
 "DESeq2",TRUE
 "clusterProfiler",TRUE

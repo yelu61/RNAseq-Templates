@@ -198,6 +198,21 @@ test_that("ORA report term lookup uses exact comparison sources with provenance"
   }
 })
 
+test_that("ORA collection report lookup follows exact native status rows", {
+  root <- tempfile("ora-collection-report-")
+  dir.create(file.path(root, "primary"), recursive = TRUE)
+  on.exit(unlink(root, recursive = TRUE), add = TRUE)
+  status <- data.frame(threshold = "primary", comparison = "A_vs_C",
+    collection = "HALLMARK_SET", direction = "up", status = "completed")
+  write.csv(status, file.path(root, "ORA_collection_status.csv"), row.names = FALSE)
+  write.csv(data.frame(Description = "hallmark term", p.adjust = 0.01, Count = 4),
+    file.path(root, "primary", "HALLMARK_SET_ORA_UP_A_vs_C.csv"), row.names = FALSE)
+  got <- ora_report_terms(root, "A_vs_C", "primary")
+  expect_equal(got$Collection, "HALLMARK_SET")
+  expect_equal(got$Term, "hallmark term")
+  expect_equal(got$SourceFile, "primary/HALLMARK_SET_ORA_UP_A_vs_C.csv")
+})
+
 test_that("analysis report validation separates draft rendering from publication", {
   root <- tempfile()
   dir.create(file.path(root, "0-Config"), recursive = TRUE)
@@ -283,6 +298,56 @@ test_that("render_analysis_report falls back to the .Rmd twin without Quarto", {
   unlink(outdir, recursive = TRUE)
 })
 
+test_that("rmarkdown report rendering does not write beside a shared template", {
+  skip_if(requireNamespace("quarto", quietly = TRUE) && nzchar(Sys.which("quarto")),
+          "Quarto available: fallback path not exercised")
+  skip_if_not(requireNamespace("rmarkdown", quietly = TRUE), "rmarkdown not installed")
+  skip_if_not(rmarkdown::pandoc_available(), "pandoc not available")
+  repo <- tryCatch(rprojroot::find_root(rprojroot::is_git_root), error = function(e) getwd())
+  backend <- tempfile("read-only-report-backend-")
+  dir.create(file.path(backend, "reports"), recursive = TRUE)
+  on.exit(Sys.chmod(file.path(backend, "reports"), mode = "0755"), add = TRUE)
+  on.exit(unlink(backend, recursive = TRUE), add = TRUE)
+  expect_true(file.copy(file.path(repo, "reports", "analysis_report.Rmd"),
+                        file.path(backend, "reports", "analysis_report.Rmd")))
+  expect_true(file.symlink(file.path(repo, "RNAseq_lib"), file.path(backend, "RNAseq_lib")))
+  Sys.chmod(file.path(backend, "reports"), mode = "0555")
+
+  outdir <- tempfile("external-report-run-")
+  dir.create(outdir)
+  on.exit(unlink(outdir, recursive = TRUE), add = TRUE)
+  for (d in c("1-DEG", "2-GSEA", "3-Visualization")) dir.create(file.path(outdir, d))
+  report <- file.path(outdir, "RNAseq_report.html")
+  render_analysis_report(
+    outdir = outdir,
+    report_file = report,
+    template = file.path(backend, "reports", "analysis_report.Rmd")
+  )
+  expect_true(file.exists(report))
+  expect_false(file.exists(file.path(backend, "reports", "analysis_report.knit.md")))
+})
+
+test_that("interaction report renders the Wald estimands alongside the omnibus LRT", {
+  skip_if_not_installed("rmarkdown")
+  skip_if_not(rmarkdown::pandoc_available(), "pandoc not available")
+  outdir <- tempfile("interaction-report-")
+  for (name in c("0-Config", "1-DEG", "2-GSEA", "3-Visualization")) {
+    dir.create(file.path(outdir, name), recursive = TRUE)
+  }
+  weights <- data.frame(comparison = c("delta", "at_A"), numerator = "T", denominator = "C",
+                        estimand = c("difference of effects arm A=1, B=-1", "simple effect arm A=1"),
+                        subject_absorbs_modifier = TRUE)
+  utils::write.csv(weights, file.path(outdir, "0-Config/contrast_weights.csv"), row.names = FALSE)
+  utils::write.csv(data.frame(feature_id = "JointTestGene", stat = 4, df = 1, padj = 0.1),
+                   file.path(outdir, "1-DEG/interaction_LRT.csv"), row.names = FALSE)
+  report <- file.path(outdir, "RNAseq_report.html")
+  render_analysis_report(outdir = outdir, report_file = report)
+  html <- gsub("[[:space:]]+", " ", paste(readLines(report, warn = FALSE), collapse = " "))
+  expect_match(html, "difference of effects arm A=1, B=-1", fixed = TRUE)
+  expect_match(html, "simple effect arm A=1", fixed = TRUE)
+  expect_match(html, "JointTestGene", fixed = TRUE)
+})
+
 test_that("report honors the declared primary threshold for detailed DEG tables", {
   skip_if(requireNamespace("quarto", quietly = TRUE) && nzchar(Sys.which("quarto")),
           "Quarto available: fallback path not exercised")
@@ -343,4 +408,18 @@ test_that("all-NA GSEA tables remain visible as unusable in report summaries", {
   expect_equal(result$summary$unusable_rows, 1)
   expect_equal(result$summary$significant_terms, 0)
   expect_null(result$terms)
+})
+
+test_that("GSEA collection report lookup follows exact native status rows", {
+  root <- tempfile("gsea-collection-report-")
+  dir.create(root)
+  on.exit(unlink(root, recursive = TRUE))
+  status <- data.frame(comparison = "A_vs_C", collection = "REACTOME_SET",
+    status = "completed", reason = "")
+  write.csv(status, file.path(root, "GSEA_collection_status.csv"), row.names = FALSE)
+  write.csv(data.frame(ID = "R1", Description = "reactome term", NES = 2,
+    pvalue = .001, p.adjust = .01), file.path(root, "GSEA_REACTOME_SET_A_vs_C.csv"), row.names = FALSE)
+  result <- gsea_report_tables(root, "A_vs_C")
+  expect_equal(result$summary$Database, "REACTOME_SET")
+  expect_equal(result$terms$Term, "reactome term")
 })

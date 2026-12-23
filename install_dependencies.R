@@ -70,7 +70,8 @@ cran_packages <- c(
   "babelgene",      # offline mouse-human ortholog mapping
   "e1071",          # native CIBERSORT support
   "future",         # native CIBERSORT parallel backend
-  "furrr"           # native CIBERSORT parallel mapping
+  "furrr",          # native CIBERSORT parallel mapping
+  "ActivePathways"  # threshold-free DPM expression-reversal ranking
 )
 
 bioc_packages <- c(

@@ -20,6 +20,67 @@ test_that('workflow settings are isolated and invalid statistical choices fail e
   expect_error(general_api$run_general_stage(wf, 'typo'), 'Unknown')
 })
 
+test_that('General validates expression-reversal definitions at workflow creation', {
+  base <- tempfile(); on.exit(unlink(base, recursive=TRUE), add=TRUE)
+  wf <- new_test_workflow(base, c(
+    'RUN_REVERSAL <- TRUE',
+    'REVERSAL_ANALYSES <- list(list(name="fixture_rescue", normal="blank", disease="LPS", intervention="EM_LPS"))'
+  ))
+  expect_true(wf$data$RUN_REVERSAL)
+  expect_equal(wf$data$reversal_definitions$name, 'fixture_rescue')
+  expect_equal(wf$data$reversal_definitions$normal, 'blank')
+  expect_error(new_test_workflow(paste0(base, '-bad'), c(
+    'RUN_REVERSAL <- TRUE',
+    'REVERSAL_ANALYSES <- list(list(name="bad", normal="blank", disease="blank", intervention="EM_LPS"))'
+  )), 'distinct')
+  unlink(paste0(base, '-bad'), recursive=TRUE)
+})
+
+test_that('General validates and derives the optional DPM reversal settings', {
+  base <- tempfile(); on.exit(unlink(base, recursive=TRUE), add=TRUE)
+  wf <- new_test_workflow(base, c(
+    'RUN_REVERSAL_DPM <- TRUE',
+    'REVERSAL_DPM_PADJ_CUTOFF <- 0.10',
+    'REVERSAL_ANALYSES <- list(list(name="fixture_rescue", normal="blank", disease="LPS", intervention="EM_LPS"))'
+  ))
+  expect_true(wf$data$RUN_REVERSAL_DPM)
+  expect_equal(wf$data$REVERSAL_DPM_PADJ_CUTOFF, .10)
+  expect_setequal(
+    general_api$.general_derivative_plan(c("RUN_REVERSAL_DPM", "REVERSAL_DPM_PADJ_CUTOFF")),
+    c("overlap", "report", "finalize")
+  )
+  expect_error(
+    new_test_workflow(paste0(base, '-bad'), 'REVERSAL_DPM_PADJ_CUTOFF <- 1.1'),
+    'REVERSAL_DPM_PADJ_CUTOFF'
+  )
+  unlink(paste0(base, '-bad'), recursive=TRUE)
+})
+
+test_that('derivatives can enable enrichment modules without refitting the model', {
+  allowed <- general_api$.general_derivative_plan(c("RUN_ORA", "RUN_GSEA", "RUN_GSVA", "RUN_KEGG", "ENRICHMENT_COLLECTIONS"))
+  expect_setequal(allowed, c("ora", "gsea", "gsva", "report", "finalize"))
+  expect_false(any(c("input", "qc", "model", "thresholds") %in% allowed))
+})
+
+test_that('General overlap preview includes expression-reversal figures', {
+  run_dir <- withr::local_tempdir()
+  dir.create(file.path(run_dir, "3-Visualization", "standard", "Reversal", "fixture"), recursive = TRUE)
+  file.create(file.path(run_dir, "3-Visualization", "standard", "Reversal", "fixture", "Reversal_quadrant.pdf"))
+  workflow <- new.env(parent = emptyenv())
+  workflow$run_dir <- run_dir
+  workflow$status <- data.frame(stage = general_api$general_stages(), status = "completed", reason = "")
+  workflow$data <- new.env(parent = globalenv())
+  workflow$data$jobs <- data.frame()
+  shown <- general_api$show_general_stage(workflow, "overlap")
+  expect_true(any(grepl("Reversal_quadrant[.]pdf$", shown)))
+})
+
+test_that('invalid enrichment collection contracts fail before any stage runs', {
+  base <- tempfile(); on.exit(unlink(base, recursive=TRUE), add=TRUE)
+  expect_error(new_test_workflow(base,
+    'ENRICHMENT_COLLECTIONS <- list(HALLMARK = list(type = "CUSTOM"))'), 'reference')
+})
+
 test_that('failed stages persist their error, and changed inputs invalidate reuse', {
   base <- tempfile(); on.exit(unlink(base, recursive=TRUE), add=TRUE)
   wf <- new_test_workflow(base)

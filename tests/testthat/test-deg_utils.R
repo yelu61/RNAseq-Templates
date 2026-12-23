@@ -31,6 +31,21 @@ test_that("validate_threshold_grid rejects missing default", {
   expect_error(validate_threshold_grid(tg, "missing"), "DEFAULT_THRESHOLD")
 })
 
+test_that("result annotation preserves feature IDs and uses symbols downstream", {
+  result <- data.frame(gene_name = c("ENSG1", "ENSG2", "ENSG3"),
+    stat = c(3, 2, 1), pvalue = c(.001, .01, .02), padj = c(.01, .02, .03),
+    log2FoldChange = c(2, -2, 1.5), stringsAsFactors = FALSE)
+  annotation <- data.frame(feature_id = c("ENSG1", "ENSG2", "ENSG3"),
+    gene_symbol = c("TP53", "MDM2", NA), entrez_id = c("7157", "4193", NA),
+    annotation_status = c("mapped", "mapped", "unmapped"), stringsAsFactors = FALSE)
+  annotated <- annotate_result_features(result, annotation)
+  expect_identical(annotated$feature_id, result$gene_name)
+  expect_identical(annotated$gene_symbol, annotation$gene_symbol)
+  expect_identical(genes_for_enrichment(annotated, .05, 1)$sig, c("TP53", "MDM2"))
+  ranked <- ranked_gene_list(annotated)
+  expect_identical(names(ranked), c("TP53", "MDM2"))
+})
+
 test_that("validate_threshold_grid maps legacy padj column", {
   tg <- data.frame(
     name = "standard",

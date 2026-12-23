@@ -3,16 +3,20 @@
 
 general_stage_code <- list(
   input = quote({
-    rawcount <- read_count_table(INPUT_FILE, INPUT_FORMAT)
+    rawcount <- if (is.null(HANDOFF_FILE)) read_count_table(INPUT_FILE, INPUT_FORMAT) else
+      read_handoff_counts(INPUT_FILE, FEATURE_ANNOTATION_FILE, COUNT_COLS)
     preprocess_summary_rows <- list()
-    preprocess_summary_rows[["raw_input"]] <- summarize_raw_input(rawcount, GENE_NAME_COL, BIOTYPE_COL, BIOTYPE_FILTER)
+    preprocess_summary_rows[["raw_input"]] <- summarize_raw_input(rawcount, FEATURE_ID_COL, BIOTYPE_COL, BIOTYPE_FILTER)
 
     if (!is.null(BIOTYPE_COL) && BIOTYPE_COL %in% colnames(rawcount)) {
       rawcount <- rawcount[rawcount[[BIOTYPE_COL]] == BIOTYPE_FILTER, ]
     }
     preprocess_summary_rows[["after_biotype_filter"]] <- data.frame(step = "after_biotype_filter_rows", value = nrow(rawcount))
 
-    count_col_names <- detect_count_columns(rawcount, GENE_NAME_COL, COUNT_COLS)
+    feature_annotation <- read_feature_annotation(rawcount, if (is.null(HANDOFF_FILE)) FEATURE_ANNOTATION_FILE else NULL,
+      FEATURE_ID_COL, FEATURE_SYMBOL_COL, FEATURE_ENTREZ_COL, FEATURE_ID_TYPE)
+    count_col_names <- detect_count_columns(rawcount, FEATURE_ID_COL, COUNT_COLS,
+      annotation_cols = c(FEATURE_SYMBOL_COL, FEATURE_ENTREZ_COL, BIOTYPE_COL))
     if (!is.null(SAMPLE_METADATA_FILE)) {
       read_sample_metadata(SAMPLE_METADATA_FILE, count_col_names, SAMPLE_ID_COLUMN,
                            required_columns = "condition")
@@ -20,12 +24,13 @@ general_stage_code <- list(
     }
     validate_sample_design(SAMPLE_NAMES, GROUPS, GROUP_LEVELS, COMPARISONS, count_col_names)
 
-    countData <- build_count_matrix(rawcount, GENE_NAME_COL, count_col_names, SAMPLE_NAMES,
-                                    duplicate_report_file = "./1-DEG/Duplicated_gene_symbols.csv")
+    countData <- build_count_matrix(rawcount, FEATURE_ID_COL, count_col_names, SAMPLE_NAMES,
+                                    duplicate_report_file = "./1-DEG/Duplicated_feature_ids.csv")
+    feature_annotation <- align_feature_annotation(feature_annotation, rownames(countData))
     validate_count_matrix(countData)
     countData_before_gene_filter <- countData
     plot_count_distribution_pdf(countData_before_gene_filter, "./3-Visualization/Raw_count_distribution_boxplot.pdf")
-    preprocess_summary_rows[["after_gene_symbol_dedup"]] <- data.frame(step = "after_gene_symbol_dedup_rows", value = nrow(countData))
+    preprocess_summary_rows[["after_feature_id_dedup"]] <- data.frame(step = "after_feature_id_dedup_rows", value = nrow(countData))
 
     # One sample table feeds the model and every downstream score/figure.
     if (!is.null(SAMPLE_METADATA_FILE)) {
@@ -82,9 +87,17 @@ general_stage_code <- list(
         if (!setequal(a, b) || length(a) < 2) stop("Incomplete paired comparison after exclusion: ", paste(pair, collapse = " vs "))
       }
     }
-    write_design_contract(colData, DESIGN_FORMULA, COMPARISONS)
-    filter_res <- filter_low_count_genes(countData, group, MIN_COUNT)
+    interaction_plan <- NULL
+    filter_group <- group
+    if (!is.null(INTERACTION_FACTOR)) {
+      interaction_plan <- interaction_design(colData, DESIGN_FORMULA, COMPARISONS,
+                                             INTERACTION_FACTOR, INTERACTION_CONTRASTS)
+      filter_group <- interaction(group, colData[[INTERACTION_FACTOR]], drop = TRUE)
+    }
+    write_design_contract(colData, DESIGN_FORMULA, COMPARISONS, plan = interaction_plan)
+    filter_res <- filter_low_count_genes(countData, filter_group, MIN_COUNT)
     countData <- filter_res$count_data
+    feature_annotation <- align_feature_annotation(feature_annotation, rownames(countData))
     min_replicates <- filter_res$min_replicates
 
     retention_df <- calculate_filter_retention(countData_before_gene_filter, countData)
@@ -98,9 +111,11 @@ general_stage_code <- list(
     cat("After QC/exclusion/filtering:", nrow(countData), "genes x", ncol(countData), "samples\n")
   }),
   qc = quote({
-    dds <- DESeqDataSetFromMatrix(countData = countData, colData = colData, design = DESIGN_FORMULA)
+    model_design <- if (is.null(interaction_plan)) DESIGN_FORMULA else interaction_plan$full
+    dds <- DESeqDataSetFromMatrix(countData = countData, colData = colData, design = model_design)
     vsd <- vst(dds, blind = TRUE)
-    vsd_mat <- assay(vsd)
+    vsd_feature_mat <- assay(vsd)
+    vsd_mat <- collapse_expression_to_symbols(vsd_feature_mat, feature_annotation)
 
     plot_pca_pdf(vsd, GROUP_LEVELS, group_colors, "./3-Visualization/PCA_plot.pdf")
 
@@ -115,18 +130,31 @@ general_stage_code <- list(
 
     plot_sample_distance_pdf(vsd, "./3-Visualization/Sample_distance_heatmap.pdf")
 
-    write.csv(data.frame(gene_name = rownames(vsd_mat), vsd_mat, check.names = FALSE), "./1-DEG/vsd_matrix.csv", row.names = FALSE)
+    display_key <- if (any(feature_annotation$annotation_status == "mapped")) "gene_symbol" else "feature_id"
+    display_table <- data.frame(display_label = rownames(vsd_mat), vsd_mat, check.names = FALSE)
+    names(display_table)[1] <- display_key
+    write.csv(display_table, "./1-DEG/vsd_matrix.csv", row.names = FALSE)
+    write.csv(data.frame(feature_id = rownames(vsd_feature_mat), vsd_feature_mat, check.names = FALSE),
+      "./1-DEG/vsd_feature_matrix.csv", row.names = FALSE)
+    write.csv(feature_annotation, "./1-DEG/feature_annotation.csv", row.names = FALSE, na = "")
     write.csv(as.data.frame(colData), "./1-DEG/colData.csv", row.names = FALSE)
     save(rawcount, countData_before_gene_filter, countData, group, colData, sample_qc,
-         retention_df, preprocessing_summary, dds, vsd, vsd_mat, file = "./1-DEG/step0-input.Rdata")
+         retention_df, preprocessing_summary, feature_annotation, dds, vsd, vsd_feature_mat, vsd_mat,
+         file = "./1-DEG/step0-input.Rdata")
   }),
   model = quote({
     cat("Running DESeq2...\n")
     dds <- DESeq(dds)
 
     res_list <- extract_deseq2_results(dds = dds, comparisons = COMPARISONS, condition_col = "condition",
-                                       alpha = DESEQ_ALPHA, shrink_type = "ashr")
+                                       alpha = DESEQ_ALPHA, shrink_type = "ashr",
+                                       feature_annotation = feature_annotation,
+                                       contrast_vectors = interaction_plan$contrasts)
     all_gene_deg_dir <- write_all_gene_deg_results(res_list, outdir = "./1-DEG")
+    if (RUN_INTERACTION_LRT) {
+      lrt <- interaction_lrt(dds, interaction_plan, DESEQ_ALPHA)
+      write.csv(lrt, "./1-DEG/interaction_LRT.csv", row.names = FALSE)
+    }
   }),
   thresholds = quote({
     deg_by_threshold <- build_deg_threshold_sets(res_list, THRESHOLD_GRID,
@@ -144,7 +172,8 @@ general_stage_code <- list(
       cat("Excel export saved: ./1-DEG/DEG_results.xlsx\n")
     }
     save(res_list, deg_by_threshold, deg_summary, lfc_strategy_summary, deg_diagnostic_summary,
-         all_gene_deg_dir, dds, vsd, vsd_mat, colData, GROUP_LEVELS, COMPARISONS, SPECIES,
+         all_gene_deg_dir, feature_annotation, dds, vsd, vsd_feature_mat, vsd_mat,
+         colData, GROUP_LEVELS, COMPARISONS, SPECIES,
          file = "./1-DEG/DEG_results.Rdata")
     print(deg_summary)
   }),
@@ -176,7 +205,8 @@ general_stage_code <- list(
         marked <- deg_by_threshold[[tier]][[comp_name]]
         selected <- marked[marked$significance %in% c("Up", "Down"), , drop = FALSE]
         selected <- selected[order(selected[[p_col]]), , drop = FALSE]
-        genes <- intersect(head(selected$gene_name, 30), rownames(vsd_mat))
+        feature_column <- result_feature_column(selected, "display")
+        genes <- intersect(head(selected[[feature_column]], 30), rownames(vsd_mat))
         if (length(genes)) {
           plot_expression_heatmap_pdf(vsd_mat[genes, , drop = FALSE],
             filename = file.path(tier_dir, paste0("Heatmap_topDEGs_", comp_name, ".pdf")),
@@ -192,9 +222,43 @@ general_stage_code <- list(
     }
   }),
   ora = quote({
-    background_entrez <- map_symbols_to_entrez(rownames(countData), org_db)
-    background_universe <- unique(background_entrez$ENTREZID)
     org_code <- ifelse(SPECIES == "human", "hsa", "mmu")
+    if (!is.null(ENRICHMENT_COLLECTIONS)) {
+      fixed_universe <- unique(map_symbols_to_entrez(rownames(vsd_mat), org_db)$ENTREZID)
+      ora_threshold <- run_threshold_ora_collections(
+        res_list = res_list, threshold_grid = THRESHOLD_GRID,
+        collections = ENRICHMENT_COLLECTIONS, org_db = org_db, organism = org_code,
+        pvalue_column = DEG_PVALUE_COLUMN, lfc_column = DEG_LFC_COLUMN,
+        outdir = "./2-GSEA", plotdir = "./3-Visualization",
+        universe_mode = ORA_UNIVERSE_MODE, fixed_universe = fixed_universe)
+      if (any(ora_threshold$status$status == "failed")) {
+        stop("ORA failed; inspect 2-GSEA/ORA_collection_status.csv. A failed job is not an empty result.")
+      }
+      saveRDS(ora_threshold, "./2-GSEA/ora_results.rds")
+      ora_summary <- ora_threshold$summary
+      for (i in seq_len(nrow(ora_threshold$status))) {
+        job <- ora_threshold$status[i, , drop = FALSE]
+        record_general_job("ora", comparison = job$comparison, threshold = job$threshold,
+          collection = job$collection, direction = job$direction, artifact = "enrichment",
+          status = job$status, reason = job$reason)
+      }
+      plot_rows <- ora_summary[ora_summary$status %in% c("completed", "empty"), , drop = FALSE]
+      if (nrow(plot_rows)) {
+        plot_rows$direction <- factor(plot_rows$direction, levels = c("up", "down", "all"))
+        p_ora_collection <- ggplot(plot_rows, aes(x = comparison, y = terms, fill = direction)) +
+          geom_col(position = "dodge", width = 0.7) +
+          facet_grid(collection ~ threshold, scales = "free_x") +
+          scale_fill_manual(values = c(up = "#d6604d", down = "#4393c3", all = "#8073ac")) +
+          labs(x = NULL, y = "Significant ORA terms", title = "ORA Across Thresholds and Collections",
+            caption = paste("Universe:", ORA_UNIVERSE_MODE, "| BH adjustment within each collection/comparison")) +
+          theme_publication(base_size = 8) +
+          theme(axis.text.x = element_text(angle = 35, hjust = 1), legend.position = "top")
+        save_pdf_plot(p_ora_collection, "./3-Visualization/ORA_collection_summary_barplot.pdf",
+          width = max(10, 2.2 * length(COMPARISONS)), height = max(5, 2.2 * length(unique(plot_rows$collection))))
+      }
+    } else {
+    background_entrez <- map_symbols_to_entrez(rownames(vsd_mat), org_db)
+    background_universe <- unique(background_entrez$ENTREZID)
 
     ora_threshold <- run_threshold_ora(res_list = res_list, threshold_grid = THRESHOLD_GRID,
                                        org_db = org_db, universe = background_universe, organism = org_code,
@@ -294,11 +358,39 @@ general_stage_code <- list(
         if (nrow(ora_direction_long)) save_pdf_plot(p_ora_direction, "./3-Visualization/ORA_directional_summary_barplot.pdf", width = 11, height = 7)
       }
     }
+    }
   }),
   gsea = quote({
     # Rank-based analysis is independent of the DEG threshold grid.
-    ranked_lists <- lapply(res_list, ranked_gene_list, rank_column = GSEA_RANK_COLUMN)
     org_code <- ifelse(SPECIES == "human", "hsa", "mmu")
+    if (!is.null(ENRICHMENT_COLLECTIONS)) {
+      gsea_collection <- run_gsea_collections(res_list = res_list,
+        collections = ENRICHMENT_COLLECTIONS, org_db = org_db, organism = org_code,
+        rank_column = GSEA_RANK_COLUMN, outdir = "./2-GSEA",
+        plotdir = "./3-Visualization/GSEA/overview", seed = ANALYSIS_SEED)
+      if (any(gsea_collection$status$status == "failed")) {
+        stop("GSEA failed; inspect 2-GSEA/GSEA_collection_status.csv. A failed job is not an empty result.")
+      }
+      gsea_results <- gsea_collection$results
+      saveRDS(gsea_results, "./2-GSEA/gsea_results.rds")
+      for (i in seq_len(nrow(gsea_collection$status))) {
+        job <- gsea_collection$status[i, , drop = FALSE]
+        record_general_job("gsea", comparison = job$comparison,
+          collection = job$collection, artifact = "ranked_enrichment",
+          status = job$status, reason = job$reason)
+      }
+      plot_rows <- gsea_collection$status[gsea_collection$status$status %in% c("completed", "empty"), , drop = FALSE]
+      if (nrow(plot_rows)) {
+        p_gsea_collection <- ggplot(plot_rows, aes(x = comparison, y = terms, fill = collection)) +
+          geom_col(position = "dodge", width = 0.7) +
+          labs(x = NULL, y = "Returned GSEA terms", title = "GSEA Across Collections") +
+          theme_publication(base_size = 8) +
+          theme(axis.text.x = element_text(angle = 35, hjust = 1), legend.position = "top")
+        save_pdf_plot(p_gsea_collection, "./3-Visualization/GSEA/GSEA_collection_summary_barplot.pdf",
+          width = max(9, 2.2 * length(COMPARISONS)), height = 5)
+      }
+    } else {
+    ranked_lists <- lapply(res_list, ranked_gene_list, rank_column = GSEA_RANK_COLUMN)
     gsea_results <- list()
     gsea_root <- "./3-Visualization/GSEA"
     gsea_overview_outdir <- file.path(gsea_root, "overview")
@@ -369,6 +461,7 @@ general_stage_code <- list(
         plot_gsea_term_figures_from_df(gkegg, top_terms, outdir = file.path(single_term_outdir, paste0("KEGG_", comp_name)),
                                        contrast_label = comp_name, prefix = "gseaplot2_KEGG")
       }
+    }
     }
   }),
   gsva = quote({
@@ -557,6 +650,121 @@ general_stage_code <- list(
           reason = if (status == "not_applicable") "Fewer than two comparisons" else "")
       }
     }
+
+    # Expression reversal is an explicit three-condition submodule of the
+    # cross-contrast stage. It reuses the one DESeq2 fit and the configured
+    # threshold grid, while keeping normal/disease/intervention roles visible.
+    reversal_enabled <- exists("RUN_REVERSAL", inherits = TRUE) && isTRUE(RUN_REVERSAL)
+    reversal_definitions_available <- exists("reversal_definitions", inherits = TRUE)
+    if (reversal_enabled && reversal_definitions_available && nrow(reversal_definitions) > 0) {
+      for (analysis_index in seq_len(nrow(reversal_definitions))) {
+        analysis <- lapply(reversal_definitions[analysis_index, , drop = FALSE], as.character)
+        for (tier in THRESHOLD_GRID$name) {
+          th <- THRESHOLD_GRID[THRESHOLD_GRID$name == tier, , drop = FALSE]
+          p_col <- threshold_p_column(th, DEG_PVALUE_COLUMN)
+          reversal_result <- build_reversal_table(
+            res_list = res_list, comparisons = COMPARISONS, analysis = analysis,
+            pvalue_thresh = th$p_cutoff, log2fc_thresh = th$log2fc,
+            pvalue_column = p_col, lfc_column = DEG_LFC_COLUMN,
+            normalization_margin = REVERSAL_NORMALIZATION_MARGIN
+          )
+          paths <- write_reversal_outputs(
+            reversal_result, outdir = "1-DEG", threshold = tier,
+            analysis_name = analysis$name
+          )
+          record_general_job("overlap", comparison = analysis$name, threshold = tier,
+            artifact = "reversal_table", status = "completed", reason = "")
+
+          plot_dir <- file.path("3-Visualization", tier, "Reversal", safe_plot_name(analysis$name))
+          dir.create(plot_dir, recursive = TRUE, showWarnings = FALSE)
+          display_column <- result_feature_column(reversal_result$table, "display")
+          quadrant_file <- file.path(plot_dir, "Reversal_quadrant.pdf")
+          plot_reversal_quadrant_pdf(
+            reversal_result$table, quadrant_file,
+            title = paste("Expression reversal", analysis$name, tier),
+            label_column = display_column
+          )
+          record_general_job("overlap", comparison = analysis$name, threshold = tier,
+            artifact = "reversal_quadrant",
+            status = if (file.exists(quadrant_file)) "completed" else "empty",
+            reason = if (!file.exists(quadrant_file)) "No finite paired effects" else "")
+
+          candidates <- reversal_result$candidates
+          heatmap_file <- file.path(plot_dir, "Heatmap_reversal_candidates.pdf")
+          heatmap_genes <- character()
+          if (nrow(candidates)) {
+            if (all(c("disease_padj", "intervention_padj") %in% colnames(candidates))) {
+              score <- apply(candidates[, c("disease_padj", "intervention_padj"), drop = FALSE], 1,
+                function(x) if (any(is.finite(x))) max(x[is.finite(x)]) else Inf)
+              candidates <- candidates[order(score, -abs(candidates$disease_log2FoldChange),
+                                               -abs(candidates$intervention_log2FoldChange)), , drop = FALSE]
+            }
+            heatmap_genes <- unique(as.character(utils::head(candidates[[display_column]], 50)))
+            heatmap_genes <- heatmap_genes[!is.na(heatmap_genes) & nzchar(heatmap_genes)]
+            heatmap_genes <- intersect(heatmap_genes, rownames(vsd_mat))
+          }
+          if (length(heatmap_genes)) {
+            plot_expression_heatmap_pdf(
+              vsd_mat[heatmap_genes, , drop = FALSE], filename = heatmap_file,
+              title = paste("Reversal candidates", analysis$name, tier),
+              group = as.character(colData[colnames(vsd_mat), "condition"]),
+              group_levels = GROUP_LEVELS, group_colors = group_colors,
+              show_row_names = TRUE, show_column_names = TRUE,
+              cluster_columns = FALSE, row_font_size = 7, column_font_size = 7,
+              width = 10, height = max(5, 0.22 * length(heatmap_genes) + 3)
+            )
+          }
+          record_general_job("overlap", comparison = analysis$name, threshold = tier,
+            artifact = "reversal_heatmap",
+            status = if (file.exists(heatmap_file)) "completed" else "empty",
+            reason = if (!length(heatmap_genes)) "No reversal candidates matched the display matrix" else "")
+        }
+      }
+    } else {
+      record_general_job("overlap", artifact = "reversal", status = if (reversal_enabled) "not_applicable" else "disabled",
+        reason = if (reversal_enabled) "REVERSAL_ANALYSES is empty" else "RUN_REVERSAL is FALSE")
+    }
+
+    # DPM is a separate threshold-free directional ranking. It uses raw
+    # per-gene p-values from the disease and intervention contrasts, while the
+    # direct intervention-vs-normal contrast remains descriptive recovery
+    # evidence in the output table.
+    reversal_dpm_enabled <- exists("RUN_REVERSAL_DPM", inherits = TRUE) && isTRUE(RUN_REVERSAL_DPM)
+    if (reversal_dpm_enabled && reversal_definitions_available && nrow(reversal_definitions) > 0) {
+      for (analysis_index in seq_len(nrow(reversal_definitions))) {
+        analysis <- lapply(reversal_definitions[analysis_index, , drop = FALSE], as.character)
+        dpm_result <- build_reversal_dpm_table(
+          res_list = res_list, comparisons = COMPARISONS, analysis = analysis,
+          pvalue_column = "pvalue", lfc_column = DEG_LFC_COLUMN,
+          dpm_padj_cutoff = REVERSAL_DPM_PADJ_CUTOFF,
+          normalization_margin = REVERSAL_NORMALIZATION_MARGIN
+        )
+        dpm_paths <- write_reversal_dpm_outputs(
+          dpm_result, outdir = "1-DEG", analysis_name = analysis$name
+        )
+        record_general_job("overlap", comparison = analysis$name, artifact = "reversal_dpm_table",
+          status = "completed", reason = "")
+
+        plot_dir <- file.path("3-Visualization", "Reversal", safe_plot_name(analysis$name))
+        dir.create(plot_dir, recursive = TRUE, showWarnings = FALSE)
+        display_column <- result_feature_column(dpm_result$table, "display")
+        quadrant_file <- file.path(plot_dir, "Reversal_DPM_quadrant.pdf")
+        plot_reversal_quadrant_pdf(
+          dpm_result$table, quadrant_file,
+          title = paste("DPM expression reversal", analysis$name),
+          label_column = display_column,
+          candidate_column = "dpm_reversal_candidate",
+          direction_column = "dpm_reversal_direction",
+          candidate_label = "DPM directional candidates"
+        )
+        record_general_job("overlap", comparison = analysis$name, artifact = "reversal_dpm_quadrant",
+          status = if (file.exists(quadrant_file)) "completed" else "empty",
+          reason = if (!file.exists(quadrant_file)) "No finite paired effects" else "")
+      }
+    } else {
+      record_general_job("overlap", artifact = "reversal_dpm", status = if (reversal_dpm_enabled) "not_applicable" else "disabled",
+        reason = if (reversal_dpm_enabled) "REVERSAL_ANALYSES is empty" else "RUN_REVERSAL_DPM is FALSE")
+    }
   }),
   tme = quote({
     if (isTRUE(RUN_TME)) {
@@ -565,7 +773,9 @@ general_stage_code <- list(
       dir.create(tme_outdir, showWarnings = FALSE, recursive = TRUE)
 
       # Re-read the full input: DEG/biotype filtering must not alter TPM's denominator.
-      tme_raw <- read_count_table(INPUT_FILE, INPUT_FORMAT)
+      use_handoff <- exists("HANDOFF_FILE", inherits = FALSE) && !is.null(HANDOFF_FILE)
+      tme_raw <- if (!use_handoff) read_count_table(INPUT_FILE, INPUT_FORMAT) else
+        read_handoff_counts(INPUT_FILE, FEATURE_ANNOTATION_FILE, COUNT_COLS)
       tme_id_col <- if (exists("TME_GENE_ID_COLUMN") && !is.null(TME_GENE_ID_COLUMN)) {
         TME_GENE_ID_COLUMN
       } else {
@@ -588,7 +798,8 @@ general_stage_code <- list(
       tme_inputs <- prepare_tme_inputs(expr_tpm, species = SPECIES,
         need_human = RUN_TME_ESTIMATE || RUN_TME_IOBR || RUN_TME_SSGSEA,
         ortholog_cache = TME_ORTHOLOG_CACHE, outdir = tme_outdir,
-        native_symbols = setNames(as.character(tme_raw[[GENE_NAME_COL]]), as.character(tme_raw[[tme_id_col]])))
+        native_symbols = setNames(as.character(tme_raw[[if (use_handoff) "gene_symbol" else GENE_NAME_COL]]),
+                                  as.character(tme_raw[[tme_id_col]])))
       expr_tme <- tme_inputs$human
 
       tme_meta <- data.frame(sample = colnames(countData),
@@ -934,6 +1145,10 @@ general_stage_code <- list(
     }), analysis_config_objects)
     manifest_inputs <- c(annotation_db = AnnotationDbi::dbfile(org_db))
     if (!is.null(SAMPLE_METADATA_FILE)) manifest_inputs <- c(manifest_inputs, sample_metadata = SAMPLE_METADATA_FILE)
+    if (is.null(HANDOFF_FILE) && !is.null(FEATURE_ANNOTATION_FILE)) {
+      manifest_inputs <- c(manifest_inputs, feature_annotation = FEATURE_ANNOTATION_FILE)
+    }
+    if (!is.null(HANDOFF_FILE)) manifest_inputs <- c(manifest_inputs, handoff_inputs)
     if (isTRUE(RUN_TME) && isTRUE(RUN_TME_SSGSEA)) manifest_inputs <- c(manifest_inputs,
       immune_signatures = file.path(lib_dir, "resources", "charoentong_2017_table_s6.tsv"))
     for (field in c("GO_REFERENCE", "KEGG_REFERENCE")) {
@@ -944,7 +1159,26 @@ general_stage_code <- list(
         manifest_inputs <- c(manifest_inputs, setNames(reference_file, tolower(field)))
       }
     }
-    if (isTRUE(RUN_KEGG) && (isTRUE(RUN_ORA) || isTRUE(RUN_GSEA)) && is.null(KEGG_REFERENCE)) {
+    if (!is.null(ENRICHMENT_COLLECTIONS)) {
+      for (collection_name in names(ENRICHMENT_COLLECTIONS)) {
+        reference <- ENRICHMENT_COLLECTIONS[[collection_name]]$reference
+        if (!is.null(reference)) {
+          reference_file <- file.path("0-Config", paste0("ENRICHMENT_", safe_plot_name(collection_name), ".rds"))
+          saveRDS(resolve_enrichment_reference(reference), reference_file)
+          # Locked General hashes the original project reference. The resolved
+          # snapshot is a derived native artifact, not a second project input.
+          if (exists("locked_revision", inherits = FALSE) && is.character(reference) && length(reference) == 1L) {
+            reference_file <- reference
+          }
+          manifest_inputs <- c(manifest_inputs,
+            setNames(reference_file, paste0("enrichment_", safe_plot_name(collection_name))))
+        }
+      }
+    }
+    live_registry_kegg <- !is.null(ENRICHMENT_COLLECTIONS) && any(vapply(ENRICHMENT_COLLECTIONS,
+      function(x) x$type == "KEGG" && is.null(x$reference) && (isTRUE(x$run_ora) || isTRUE(x$run_gsea)), logical(1)))
+    if ((is.null(ENRICHMENT_COLLECTIONS) && isTRUE(RUN_KEGG) &&
+         (isTRUE(RUN_ORA) || isTRUE(RUN_GSEA)) && is.null(KEGG_REFERENCE)) || live_registry_kegg) {
       manifest_inputs <- c(manifest_inputs, kegg_reference = NA_character_)
     }
     if (isTRUE(RUN_TME)) {
@@ -962,7 +1196,9 @@ general_stage_code <- list(
       role = RUN_ROLE, parent_run_id = PARENT_RUN_ID,
       retention = RUN_RETENTION, change_note = RUN_CHANGE_NOTE,
       backend_root = dirname(normalizePath(lib_dir)),
+      locked_revision = if (exists("locked_revision", inherits = FALSE)) locked_revision else NULL,
       backend_files = c(
+        if (!is.null(HANDOFF_FILE)) handoff_validator,
         file.path(dirname(lib_dir), "templates", "General", "pipeline.R"),
         list.files(lib_dir, pattern = "[.]R$", full.names = TRUE)
       )

@@ -131,7 +131,12 @@ list_contrasts <- function(threshold = primary_threshold()) {
 # Top `n` up- and down-regulated genes per contrast by |shrunken log2FC|.
 top_deg_table <- function(contrast, threshold = primary_threshold(), n = 8) {
   df <- read_csv_safe(file.path(deg_dir, threshold, paste0("DEG_results_", contrast, ".csv")))
-  if (is.null(df) || !nrow(df) || !"gene_name" %in% colnames(df)) return(NULL)
+  if (is.null(df) || !nrow(df)) return(NULL)
+  symbol_mode <- "gene_symbol" %in% names(df) && any(!is.na(df$gene_symbol) & nzchar(df$gene_symbol))
+  gene_candidates <- intersect(c("feature_id", "gene_name"), names(df))
+  if (!symbol_mode && !length(gene_candidates)) return(NULL)
+  gene_col <- if (symbol_mode) "gene_symbol" else gene_candidates[[1]]
+  if (symbol_mode) df <- df[!is.na(df[[gene_col]]) & nzchar(df[[gene_col]]), , drop = FALSE]
   lfc_col <- intersect(c("log2FoldChange_shrunken", "log2FoldChange", "log2FoldChange_raw"), colnames(df))[1]
   if (is.na(lfc_col)) return(NULL)
   df <- df[!is.na(df[[lfc_col]]), , drop = FALSE]
@@ -139,7 +144,7 @@ top_deg_table <- function(contrast, threshold = primary_threshold(), n = 8) {
     if (is.null(x) || !nrow(x)) return(NULL)
     x <- utils::head(x[order(-abs(x[[lfc_col]])), , drop = FALSE], n)
     data.frame(
-      Direction = dirn, Gene = x$gene_name,
+      Direction = dirn, Gene = x[[gene_col]],
       log2FC = round(x[[lfc_col]], 2),
       padj = if ("padj" %in% colnames(x)) signif(x$padj, 3) else NA_real_,
       stringsAsFactors = FALSE
@@ -228,6 +233,18 @@ below is the report's source of truth for sample inclusion.
 ```{r sample-design}
 coldata <- read_csv_safe(file.path(deg_dir, "colData.csv"), check.names = FALSE)
 show_table(coldata, caption = "Samples included in the analysis and their modeled groups.", max_rows = 100)
+weights <- read_csv_safe(file.path(outdir, "0-Config", "contrast_weights.csv"))
+has_interaction <- "subject_absorbs_modifier" %in% names(weights)
+if (has_interaction) {
+  show_table(unique(weights[c("comparison","numerator","denominator","estimand","subject_absorbs_modifier")]),
+             caption = "Wald effects use the indicated stratum weights. Subject blocks absorb fixed arm differences in paired models.")
+}
+# Each kable must be a visible top-level result for knitr to render it.
+if (has_interaction) {
+  lrt <- read_csv_safe(file.path(deg_dir, "interaction_LRT.csv"))
+  if (!is.null(lrt) && nrow(lrt)) show_table(head(lrt[order(lrt$padj),], 15),
+    caption = "Omnibus interaction test across all levels. Use the prespecified Wald contrasts for direction.")
+}
 ```
 
 ```{r interpretation-scope, results='asis'}
@@ -347,7 +364,8 @@ show_interpretation("deg")
 # ORA findings depend on the DEG threshold and tested background
 
 ```{r ora-summary}
-ora_summary <- read_csv_safe(file.path(gsea_dir, "ORA_threshold_summary.csv"))
+ora_summary <- read_csv_safe(file.path(gsea_dir, "ORA_collection_summary.csv"))
+if (is.null(ora_summary)) ora_summary <- read_csv_safe(file.path(gsea_dir, "ORA_threshold_summary.csv"))
 show_table(ora_summary, caption = "Over-representation analysis summary across thresholds.")
 ```
 
@@ -357,8 +375,8 @@ ontology and correction family must be retained when interpreting a term.
 
 ## Top enriched ORA terms
 
-The strongest enriched GO/KEGG terms per comparison at the primary threshold,
-merged across the direction-specific source tables. Disease-labelled KEGG terms
+The strongest enriched terms from each configured collection per comparison at
+the primary threshold, merged across direction-specific source tables. Disease-labelled terms
 (e.g. viral infections) usually reflect shared interferon / antigen / cytotoxic
 gene content rather than literal infection.
 
@@ -371,7 +389,7 @@ if (!length(contrasts_ora)) {
     tt <- ora_top_terms(cc)
     if (is.null(tt)) next
     cat("\n### ", cc, "\n\n")
-    print(knitr::kable(tt, caption = paste("Top enriched ORA terms (GO/KEGG, by adjusted P):", cc), row.names = FALSE))
+    print(knitr::kable(tt, caption = paste("Top enriched ORA terms by collection and adjusted P:", cc), row.names = FALSE))
     cat("\n")
   }
 }
@@ -418,9 +436,14 @@ Unusable rows remain in the source CSV with observable issues; the report does
 not reconstruct lost IDs or infer why a statistic could not be computed.
 
 ```{r gsea-top-terms, results='asis'}
-gsea_files <- list.files(gsea_dir, pattern = "^GSEA_(GO|KEGG)_.+[.]csv$")
-gsea_files <- gsea_files[!grepl("_quality[.]csv$", gsea_files)]
-contrasts_gsea <- unique(sub("^GSEA_(GO|KEGG)_(.+)[.]csv$", "\\2", gsea_files))
+gsea_status <- read_csv_safe(file.path(gsea_dir, "GSEA_collection_status.csv"))
+if (!is.null(gsea_status) && all(c("comparison", "status") %in% names(gsea_status))) {
+  contrasts_gsea <- unique(gsea_status$comparison[gsea_status$status %in% c("completed", "empty")])
+} else {
+  gsea_files <- list.files(gsea_dir, pattern = "^GSEA_(GO|KEGG)_.+[.]csv$")
+  gsea_files <- gsea_files[!grepl("_quality[.]csv$", gsea_files)]
+  contrasts_gsea <- unique(sub("^GSEA_(GO|KEGG)_(.+)[.]csv$", "\\2", gsea_files))
+}
 if (!length(contrasts_gsea)) {
   cat("_No per-contrast GSEA tables found._\n")
 } else {
@@ -503,6 +526,49 @@ for (f in utils::head(cross_pdfs, 8)) {
   cat("\n## ", sub("\\.pdf$", "", f), "\n\n")
   show_pdf(f)
   cat("\nOverlap is descriptive unless a formal equivalence, interaction or differential-effect test was prespecified.\n")
+}
+reversal_tables <- if (dir.exists(file.path(deg_dir, "reversal"))) {
+  list.files(file.path(deg_dir, "reversal"), pattern = "reversal_candidates[.]csv$",
+             recursive = TRUE, full.names = TRUE)
+} else character(0)
+if (length(reversal_tables)) {
+  cat("\n## Expression reversal candidates\n\n")
+  cat("These tables use the configured disease/intervention threshold pair. The intersection is a candidate screen. `rescue_fraction` and the direct intervention-vs-normal effect describe recovery magnitude.\n\n")
+  for (path in utils::head(reversal_tables, 6)) {
+    candidates <- read_csv_safe(path)
+    if (is.null(candidates)) next
+    keep <- intersect(c("feature_id", "gene_symbol", "reversal_direction", "recovery_class",
+                        "disease_log2FoldChange", "intervention_log2FoldChange",
+                        "normalization_log2FoldChange", "rescue_fraction"),
+                      colnames(candidates))
+    if (!length(keep)) next
+    cat("### ", sub("^.*reversal/", "", path), "\n\n", sep = "")
+    show_table(candidates[, keep, drop = FALSE], max_rows = 20)
+  }
+}
+dpm_tables <- if (dir.exists(file.path(deg_dir, "reversal_dpm"))) {
+  list.files(file.path(deg_dir, "reversal_dpm"), pattern = "reversal_dpm_candidates[.]csv$",
+             recursive = TRUE, full.names = TRUE)
+} else character(0)
+if (length(dpm_tables)) {
+  cat("\n## Threshold-free DPM reversal ranking\n\n")
+  cat("DPM merges raw per-gene P values from the two directional reversal contrasts. The table is ranked by the merged P value and applies BH only after merging. Directional consistency is required for the candidate view.\n\n")
+  for (path in utils::head(dpm_tables, 6)) {
+    candidates <- read_csv_safe(path)
+    if (is.null(candidates)) next
+    keep <- intersect(c("feature_id", "gene_symbol", "dpm_reversal_direction", "dpm_recovery_class",
+                        "disease_log2FoldChange", "intervention_log2FoldChange",
+                        "normalization_log2FoldChange", "dpm_pvalue", "dpm_padj",
+                        "dpm_rescue_fraction"), colnames(candidates))
+    if (!length(keep)) next
+    cat("### ", sub("^.*reversal_dpm/", "", path), "\n\n", sep = "")
+    show_table(candidates[, keep, drop = FALSE], max_rows = 20)
+  }
+}
+reversal_pdfs <- list_pdfs(viz_dir, pattern = "(Reversal_quadrant|Reversal_DPM_quadrant|Heatmap_reversal_candidates).*\\.pdf$")
+for (f in utils::head(reversal_pdfs, 6)) {
+  cat("\n## ", sub("\\.pdf$", "", f), "\n\n")
+  show_pdf(f)
 }
 ```
 

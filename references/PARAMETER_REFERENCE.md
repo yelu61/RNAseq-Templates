@@ -15,9 +15,15 @@ General 在阶段完成后保存有效配置至 `0-Config/analysis_config_used.R
 | 参数名 | 类型 | 默认值 | 说明 |
 |--------|------|--------|------|
 | `SPECIES` | character | `"mouse"` | `"mouse"` 或 `"human"`，决定 org.Mm.eg.db / org.Hs.eg.db |
+| `HANDOFF_FILE` | character/NULL | `NULL` | General 可选的 [v1 交接包清单](../templates/General/README.md#general-handoff)，绝对路径或相对 RUN_DIR 的路径。验证后由包指定 counts、样本表和 feature 注释。物种、比较及设计由项目确认 |
 | `INPUT_FILE` | character | `"./0-Data/...tsv"` | 原始 count 矩阵路径 |
 | `INPUT_FORMAT` | character | `"tsv"` | `"tsv"` / `"csv"` / `"excel"` |
-| `GENE_NAME_COL` | character | `"gene_name"` | 基因名列名 |
+| `GENE_NAME_COL` | character | `"gene_name"` | 兼容字段；`FEATURE_ID_COL=NULL` 时作为稳定特征键 |
+| `FEATURE_ID_COL` | character/NULL | `NULL` | DESeq2 模型使用的唯一稳定 ID 列；NULL 继承 `GENE_NAME_COL` |
+| `FEATURE_ID_TYPE` | character | `"symbol"` | 稳定键类型：`symbol`、`ensembl`、`entrez` 或 `other`；控制无独立注释列时的安全回退 |
+| `FEATURE_SYMBOL_COL` | character/NULL | `NULL` | 图、GSVA 与富集使用的 gene symbol 列；不会替换模型 ID |
+| `FEATURE_ENTREZ_COL` | character/NULL | `NULL` | 可选冻结 Entrez 注释列 |
+| `FEATURE_ANNOTATION_FILE` | path/NULL | `NULL` | 可选独立注释表，按 `FEATURE_ID_COL` 与 counts 对齐 |
 | `BIOTYPE_COL` | character/NULL | `"gene_biotype"` | 基因类型列名，NULL 表示不过滤 |
 | `BIOTYPE_FILTER` | character | `"protein_coding"` | 保留的基因类型 |
 | `SAMPLE_NAMES` | character vector | — | 样本名，必须与 count 列名一致 |
@@ -38,7 +44,10 @@ General 在阶段完成后保存有效配置至 `0-Config/analysis_config_used.R
 | `PAIRWISE_TEST_METHOD` | character | `"t.test"` | GSVA/选定基因比较使用的方法；继承 `COMPARISONS` 与配对信息 |
 | `PAIRWISE_P_ADJUST_METHOD` | character | `"BH"` | GSVA/单基因两两比较图的 P 值校正方法 |
 | `MIN_COUNT` | numeric | `10` | 低表达过滤阈值 |
-| `DESIGN_FORMULA` | formula | `~ condition` | DESeq2 设计公式；设置 `PAIR_ID` 后 runner 覆盖为 `~ pair_id + condition`，不保留额外 batch 项 |
+| `DESIGN_FORMULA` | formula | `~ condition` | General 提供 `pair_id` 后自动添加个体固定效应，保留显式指定的其他项。必须满秩且有残差自由度 |
+| `INTERACTION_FACTOR` | character/NULL | `NULL` | General 的单一分类修饰因子，如 `arm`，与公式 `~ condition * arm` 配套 |
+| `INTERACTION_CONTRASTS` | list | `list()` | 每个比较名指定一个水平的 +1 或两个水平的 +1/−1 权重，见[交互示例](PRODUCTION_GENERAL.md) |
+| `RUN_INTERACTION_LRT` | logical | `FALSE` | 另存 `1-DEG/interaction_LRT.csv`，对所有交互列作整体检验，方向来自另行指定的 Wald 对比 |
 | `RUN_TF_ANALYSIS` | logical | `FALSE` | 是否运行 DoRothEA/VIPER TF 活性分析 |
 | `TF_P_CUTOFF` | numeric | `0.05` | TF 活性结果 `adj.P.Val` 的独立筛选阈值，不随 DEG 网格或默认层变化 |
 | `TF_LFC_CUTOFF` | numeric | `1.0` | TF 活性结果绝对 `logFC` 的独立筛选阈值，不沿用 DEG 默认层 LFC |
@@ -46,8 +55,15 @@ General 在阶段完成后保存有效配置至 `0-Config/analysis_config_used.R
 | `RUN_GSEA` | logical | `TRUE` | 执行全排序 GSEA，每个比较计算一次，不按 DEG 阈值重复 |
 | `RUN_GSVA` | logical | `TRUE` | 执行自定义基因集 GSVA；基因集固定时跨阈值共享 |
 | `RUN_KEGG` | logical | `TRUE` | 同时控制 ORA/GSEA 中的 KEGG；关闭为明确 disabled，调用失败不是空结果 |
+| `RUN_REVERSAL` | logical | `FALSE` | 在 `overlap` 阶段执行三组 normal/disease/intervention 表达逆转分析 |
+| `REVERSAL_ANALYSES` | list | `list()` | 每项含 `name`、`normal`、`disease`、`intervention`，自动定位三个方向正确的 `COMPARISONS` |
+| `REVERSAL_NORMALIZATION_MARGIN` | numeric/NULL | `NULL` | `Intervention vs Normal` 的 log2FC 预设界值。落在界值内的候选标记为 `near_normal_estimate` |
+| `RUN_REVERSAL_DPM` | logical | `FALSE` | 在 `overlap` 阶段调用 ActivePathways DPM，对每个逆转三组定义生成无单比较硬阈值的方向性排序 |
+| `REVERSAL_DPM_PADJ_CUTOFF` | numeric | `0.05` | DPM 合并 P 值经 BH 校正后的候选展示阈值；不参与单比较筛选，完整排序表始终保留 |
 | `GO_REFERENCE` | table/list/GSON/path/NULL | `NULL` | 冻结 Entrez 基因集参考；NULL 使用本地 OrgDb。具体格式见下文 |
 | `KEGG_REFERENCE` | table/list/GSON/path/NULL | `NULL` | 冻结 Entrez 基因集参考；NULL 使用在线 KEGG，未捕获参考时不具备完整重复判定条件 |
+| `ENRICHMENT_COLLECTIONS` | named list/NULL | `NULL` | GO/KEGG/CUSTOM 集合注册表；非 NULL 时驱动多集合 ORA/GSEA 并输出完整任务网格 |
+| `ORA_UNIVERSE_MODE` | character | `"eligible_tested"` | `eligible_tested` 按比较和阈值使用有限 P/FDR 的可映射基因；`fixed` 使用过滤后的表达背景 |
 | `GROUP_COLORS` | named character vector/NULL | `NULL` | 必须命名覆盖全部 `GROUP_LEVELS`；NULL 自动生成。派生变更重绘常规 DEG、选定/自定义基因和 GSVA 图，复用原 GSVA scores；不扩展至 TME 配色 |
 | `RUN_COMPARECLUSTER` | logical | `TRUE` | 每个阈值从已保存 ORA 结果生成多比较视图，至少两个适用比较 |
 | `EXPORT_EXCEL` | logical | `TRUE` | 是否输出 `1-DEG/DEG_results.xlsx` |
@@ -61,6 +77,22 @@ General 在阶段完成后保存有效配置至 `0-Config/analysis_config_used.R
 是过滤后的 DEG，`1-DEG/marked/<threshold>/` 保存带该层标记的全基因表。
 空 DEG/富集结果保留表头和原因。增加或修改筛选层通过派生流程重算下游，
 不改变固定的 `DESEQ_ALPHA`、TF 阈值或全排序 GSEA。
+
+表达逆转分析使用同一份 DESeq2 拟合结果。它要求配置的每个三组定义都能
+定位 `Disease vs Normal`、`Intervention vs Disease` 和
+`Intervention vs Normal` 三个比较，并按每个 `THRESHOLD_GRID` 层写入
+`1-DEG/reversal/<analysis>/<threshold>/` 和
+`3-Visualization/<threshold>/Reversal/<analysis>/`。双比较交集用于候选筛选，
+`rescue_fraction` 和干预对正常的效应量用于恢复程度描述。`near_normal_estimate`
+需要明确设置 `REVERSAL_NORMALIZATION_MARGIN`，不能由不显著结果自动推导。
+
+启用 `RUN_REVERSAL_DPM` 时，项目安装脚本和 `environment/renv.lock` 会提供
+ActivePathways。旧环境应先恢复 lock 或单独安装该包。DPM 只合并
+`Disease vs Normal` 与 `Intervention vs Disease` 两个有方向的比较，输入为
+原始 DESeq2 `pvalue` 和 log2FC，固定约束向量为 `c(1, -1)`。DPM 不使用
+`padj` 或单比较 LFC 硬阈值；`REVERSAL_DPM_PADJ_CUTOFF` 只控制候选视图。
+`Intervention vs Normal` 仍用于恢复程度描述。DPM 排名和候选集合不能单独
+证明等价、完全恢复或作用机制。
 
 冻结参考可用两列 `TERM2GENE` data.frame、CSV/TSV 路径、GSON 对象，或
 `list(TERM2GENE = ..., TERM2NAME = ...)`；也可提供包含这些对象的 RDS。

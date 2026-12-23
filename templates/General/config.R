@@ -18,9 +18,17 @@ options(stringsAsFactors = FALSE)
 SPECIES        <- "mouse"          # "mouse" or "human"
 
 # ---- 1.2 Data Input ----------------------------------------------------------
+HANDOFF_FILE   <- NULL             # optional bulk-rnaseq-handoff/v1 manifest.json, relative to RUN_DIR
+# In handoff mode set SPECIES, GROUP_LEVELS and COMPARISONS explicitly.
+# The verified bundle supplies counts, features, sample metadata and column mappings.
 INPUT_FILE     <- "./0-Data/featureCounts_merged_count.annot.tsv"
 INPUT_FORMAT   <- "tsv"            # "tsv" or "excel"
-GENE_NAME_COL  <- "gene_name"      # gene name column
+GENE_NAME_COL  <- "gene_name"      # backward-compatible stable feature key
+FEATURE_ID_COL <- NULL             # NULL uses GENE_NAME_COL; keep Ensembl IDs stable for modelling
+FEATURE_ID_TYPE <- "symbol"       # "symbol", "ensembl", "entrez", or "other"
+FEATURE_SYMBOL_COL <- NULL         # optional display/enrichment symbol column, e.g. "gene_symbol"
+FEATURE_ENTREZ_COL <- NULL         # optional frozen Entrez column
+FEATURE_ANNOTATION_FILE <- NULL    # optional CSV/TSV/XLSX annotation table keyed by FEATURE_ID_COL
 BIOTYPE_COL    <- "gene_biotype"   # biotype column (set NULL to skip filtering)
 BIOTYPE_FILTER <- "protein_coding" # biotype to keep
 COUNT_COLS     <- NULL             # NULL = auto-detect; or e.g. c(2:10)
@@ -47,7 +55,7 @@ GROUP_LEVELS   <- c("blank", "LPS", "EM_LPS")   # control level first
 BATCH_VECTOR   <- NULL             # e.g. c("B1","B1","B2","B2", ...)
 
 # Optional paired / repeated-measures design.
-# If PAIR_ID is provided the design becomes ~ pair_id + condition automatically.
+# PAIR_ID adds a subject block to the specified design. Other terms are retained.
 PAIR_ID        <- NULL             # e.g. c("P1","P1","P2","P2","P3","P3")
 
 # ---- 1.4 Sample QC and optional exclusion ------------------------------------
@@ -89,7 +97,11 @@ DEFAULT_THRESHOLD <- "standard"             # must be one of THRESHOLD_GRID$name
 
 MIN_COUNT      <- 10                        # keep genes with count >= this in enough samples
 DESIGN_FORMULA <- ~ condition               # additive metadata columns, e.g. ~ age + batch + condition
-# Interactions/transformed terms need an explicit contrast workflow and are rejected.
+# Optional categorical condition * factor. Give every comparison a named
+# simple effect (one level) or difference of effects (two levels).
+INTERACTION_FACTOR <- NULL          # e.g. "arm"
+INTERACTION_CONTRASTS <- list()     # e.g. list(delta=c(Drug=1, Placebo=-1))
+RUN_INTERACTION_LRT <- FALSE        # omnibus test removing only the interaction
 PAIRWISE_TEST_METHOD <- "t.test"            # GSVA / single-gene plots only
 PAIRWISE_P_ADJUST_METHOD <- "BH"            # use "none" only for exploratory checks
 
@@ -113,8 +125,28 @@ RUN_ORA               <- TRUE
 RUN_GSEA              <- TRUE
 RUN_GSVA              <- TRUE
 RUN_KEGG              <- TRUE    # FALSE explicitly disables KEGG in ORA and GSEA
+# Optional three-group expression-reversal analysis. Set RUN_REVERSAL <- TRUE
+# and define one or more normal/disease/intervention triplets. The module reuses
+# the configured DESeq2 contrasts and writes its tables below 1-DEG/reversal/.
+RUN_REVERSAL           <- FALSE
+REVERSAL_ANALYSES      <- list()
+# NULL leaves recovery as directional/partial/overshoot. Set a prespecified
+# log2FC margin to label estimates close to normal as near_normal_estimate.
+REVERSAL_NORMALIZATION_MARGIN <- NULL
+# Optional threshold-free directional P-value merging. This requires the
+# ActivePathways CRAN package and uses raw DESeq2 p-values from the two
+# reversal contrasts. The cutoff is applied only after DPM merging and BH.
+RUN_REVERSAL_DPM       <- FALSE
+REVERSAL_DPM_PADJ_CUTOFF <- 0.05
 GO_REFERENCE          <- NULL    # frozen Entrez TERM2GENE table/list/GSON/RDS; NULL uses local OrgDb
 KEGG_REFERENCE        <- NULL    # same formats; NULL uses live KEGG (not duplicate-eligible)
+# Optional named registry for GO branches, Hallmark, Reactome, KEGG variants,
+# or other frozen Entrez TERM2GENE/GSON collections. NULL preserves the legacy
+# GO/KEGG configuration above. Each entry accepts type (GO/KEGG/CUSTOM),
+# reference, ontology, run_ora, run_gsea, min_size, max_size, ora_min_genes,
+# ora_p_cutoff, ora_q_cutoff, gsea_fdr_cutoff and version.
+ENRICHMENT_COLLECTIONS <- NULL
+ORA_UNIVERSE_MODE <- "eligible_tested" # genes with finite tier-specific P/FDR and collection mapping
 GROUP_COLORS          <- NULL    # optional named colors for all GROUP_LEVELS
 RUN_COMPARECLUSTER     <- TRUE    # all tiers; views reuse ORA tables; requires >= 2 comparisons
 COMPARECLUSTER_ONTOLOGY <- "BP"   # "BP", "MF", "CC", or "ALL"

@@ -23,7 +23,9 @@ delivery_fixture <- function() {
              "2-GSEA/standard/GO_ORA_T_vs_C.csv", "2-GSEA/nominal/GO_ORA_T_vs_C.csv",
              "2-GSEA/GSEA_GO_T_vs_C.csv", "2-GSEA/GSVA_scores.csv",
              "3-Visualization/Sample_QC_metrics.csv",
-             "3-Visualization/standard/Overlap/DEG_overlap_common_genes.csv")
+             "3-Visualization/standard/Overlap/DEG_overlap_common_genes.csv",
+             "1-DEG/reversal/fixture_rescue/standard/reversal_candidates.csv",
+             "1-DEG/reversal_dpm/fixture_rescue/reversal_dpm_candidates.csv")
   for (path in paths) {
     dir.create(dirname(file.path(run, path)), recursive = TRUE, showWarnings = FALSE)
     utils::write.csv(data.frame(gene = character(), value = numeric()), file.path(run, path), row.names = FALSE)
@@ -34,7 +36,9 @@ delivery_fixture <- function() {
              "3-Visualization/nominal/ORA/Theme_dotheatmap_GO_ORA.pdf",
              "3-Visualization/GSEA/overview/GSEA_GO_T_vs_C_dotplot.pdf",
              "3-Visualization/CustomGeneSets/Heatmap_my_genes.pdf",
-             "4-TME/IOBR_xCell_heatmap.pdf")
+             "4-TME/IOBR_xCell_heatmap.pdf",
+             "3-Visualization/standard/Reversal/fixture_rescue/Reversal_quadrant.pdf",
+             "3-Visualization/Reversal/fixture_rescue/Reversal_DPM_quadrant.pdf")
   for (path in plots) {
     dir.create(dirname(file.path(run, path)), recursive = TRUE, showWarnings = FALSE)
     grDevices::pdf(file.path(run, path)); graphics::plot(1, 1); grDevices::dev.off()
@@ -63,6 +67,10 @@ test_that("delivery maps complete tables and plots with consistent threshold dir
   expect_true(file.exists(file.path(output, "03_ORA/figures/standard/GO_ORA_T_vs_C_dotplot.pdf")))
   expect_true(file.exists(file.path(output, "03_ORA/figures/nominal/Theme_dotheatmap_GO_ORA.pdf")))
   expect_true(file.exists(file.path(output, "01_qc/tables/vsd_matrix.csv")))
+  expect_true(file.exists(file.path(output, "02_degs/tables/standard/reversal/fixture_rescue/reversal_candidates.csv")))
+  expect_true(file.exists(file.path(output, "02_degs/figures/standard/Reversal/fixture_rescue/Reversal_quadrant.pdf")))
+  expect_true(file.exists(file.path(output, "02_degs/tables/reversal_dpm/fixture_rescue/reversal_dpm_candidates.csv")))
+  expect_true(file.exists(file.path(output, "02_degs/figures/Reversal/fixture_rescue/Reversal_DPM_quadrant.pdf")))
   expect_equal(sum(grepl("Volcano_T_vs_C.pdf$", manifest$path)), 2L)
   expect_equal(nrow(utils::read.csv(file.path(output, "03_ORA/tables/nominal/GO_ORA_T_vs_C.csv"))), 0L)
   expect_false(any(grepl("[.]rds$|RNAseq_report.html$", list.files(output, recursive = TRUE))))
@@ -114,7 +122,7 @@ test_that("ORA failures block delivery while explicit empty results remain share
   status$status[status$stage == "ora"] <- "empty"
   status$reason[status$stage == "ora"] <- "No enriched terms"
   utils::write.csv(status, file.path(f$run, "workflow_status.csv"), row.names = FALSE)
-  expect_error(export_results(f$run, output), "Missing ORA_job_status")
+  expect_error(export_results(f$run, output), "Missing ORA status")
   jobs <- data.frame(threshold = "standard", comparison = "T_vs_C", database = "GO",
                      direction = "all", status = "failed", reason = "Network unavailable")
   job_file <- file.path(f$run, "2-GSEA", "ORA_job_status.csv")
@@ -126,6 +134,25 @@ test_that("ORA failures block delivery while explicit empty results remain share
   expect_silent(export_results(f$run, output))
   expect_match(paste(readLines(file.path(output, "README.html")), collapse = ""), "No enriched terms")
   expect_true(file.exists(file.path(output, "03_ORA/tables/ORA_job_status.csv")))
+})
+
+test_that("collection-mode ORA and GSEA status tables are required and exported", {
+  f <- delivery_fixture()
+  on.exit(unlink(f$root, recursive = TRUE))
+  output <- file.path(f$root, "results")
+  status <- f$status
+  status$status[status$stage == "ora"] <- "empty"
+  utils::write.csv(status, file.path(f$run, "workflow_status.csv"), row.names = FALSE)
+  ora <- data.frame(threshold = "standard", comparison = "T_vs_C", collection = "HALLMARK",
+    direction = c("all", "up", "down"), status = "empty", reason = "No terms")
+  utils::write.csv(ora, file.path(f$run, "2-GSEA", "ORA_collection_status.csv"), row.names = FALSE)
+  expect_error(export_results(f$run, output), "Missing GSEA_collection_status")
+  gsea <- data.frame(comparison = "T_vs_C", collection = "HALLMARK",
+    status = "empty", reason = "No terms")
+  utils::write.csv(gsea, file.path(f$run, "2-GSEA", "GSEA_collection_status.csv"), row.names = FALSE)
+  expect_silent(export_results(f$run, output))
+  expect_true(file.exists(file.path(output, "03_ORA/tables/ORA_collection_status.csv")))
+  expect_true(file.exists(file.path(output, "04_GSEA/tables/GSEA_collection_status.csv")))
 })
 
 test_that("delivery preserves existing destinations and rejects source or destination links", {

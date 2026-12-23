@@ -6,6 +6,15 @@
 Bulk RNA-seq **downstream** analysis templates, with a shared General workflow
 for notebook and command-line execution (`RNAseq_lib/`).
 
+The development workflow supports [locked General runs and categorical
+interactions](references/PRODUCTION_GENERAL.md) from either a paired-end
+handoff or independent raw counts. The guide covers paired changes, contrast
+direction, the omnibus LRT, local delivery and the synthetic cross-repository test.
+
+For [human-in-mouse xenografts](references/XENOGRAFT.md), run two matched
+General analyses and an optional cross-species comparison. Both the paired
+FASTQ handoff and separate vendor counts are supported in development.
+
 > **Release status:** the released `v0.11.x` baseline is feature-frozen. It accepts bug,
 > security, compatibility, database-adaptation, test, and documentation fixes;
 > new analysis modules are deferred to a future development line.
@@ -30,7 +39,9 @@ DEG thresholding, enrichment, plotting and delivery code stays in the backend.
 
 > **Scope:** downstream analysis from expression matrices. Upstream steps
 > (FASTQ QC, alignment, quantification, MultiQC) belong to the separate
-> Upstream-Pipelines project.
+> Upstream-Pipelines project. General accepts an optional verified
+> [bulk-rnaseq-handoff/v1](templates/General/README.md#general-handoff)
+> from the paired-end HISAT2/featureCounts workflow.
 
 Use the [captured R environment](environment/README.md) for version provenance
 and the [scientific benchmark](tests/benchmark/README.md) for repeatable numeric
@@ -88,6 +99,10 @@ collection. It acts as the single agent entry point for bulk RNA-seq
 downstream analysis, inspects the data source and requested analysis, and
 routes work to:
 
+- **Upstream-Pipelines** via the separate `bulk-rnaseq-upstream` skill for
+  paired-end bulk FASTQ. Stop after the requested upstream work or verify
+  the [handoff](references/GENERAL_WORKFLOW.md#bulk-rnaseq-handoff-v1)
+  before General analysis.
 - **RNAseq-Templates** for generic local/GEO matrix workflows.
 - **[TCGA](https://github.com/yelu61/TCGA)** for TCGA/TARGET/GTEx,
   pan-cancer, mutation, multi-omics, prognostic, and external-validation tasks.
@@ -360,7 +375,7 @@ WGCNA and time-course clustering can use the exported VST matrix. TME deconvolut
 
 - raw count loading and validation
 - protein-coding filtering when annotation is available
-- duplicate gene symbol handling
+- stable feature-ID modelling with separate gene-symbol annotation and post-model display collapse
 - low-count filtering based on the smallest group size
 - DESeq2 differential expression with `lfcShrink(type = "ashr")`
 - full all-gene DESeq2 result tables preserving raw and shrunken log2FC
@@ -370,14 +385,15 @@ WGCNA and time-course clustering can use the exported VST matrix. TME deconvolut
 - optional paired/repeated-measures design support
 - volcano plots and annotated DEG heatmaps
 - key-gene and custom gene-set heatmaps
-- GO/KEGG ORA with expressed-gene background, including dotplot, barplot, UP/DOWN bidirectional barplot, and optional cnetplot/emapplot
-- GSEA GO/KEGG from full ranked gene lists, including dotplot, journal-style
+- legacy GO/KEGG or registry-driven GO/Reactome/KEGG/Hallmark ORA with explicit eligible-feature background, complete threshold/direction status, and summary plots
+- multi-collection GSEA from full ranked gene lists, including dotplot, journal-style
   NES barplot, ridgeplot, and explicitly selected single-term running curves
 - GSVA for custom gene sets with heatmap, combined boxplot, and per-signature violin/box/jitter PDFs
 - single-gene expression plots with mean bar, SEM, sample points, and layered pairwise P values
 - optional DoRothEA/VIPER TF activity analysis
 - optional TME deconvolution (ESTIMATE / IOBR / ssGSEA; `RUN_TME` switch, output to `4-TME/`)
 - DEG set overlap visualization (UpSet plot + Jaccard heatmap) across comparisons and thresholds
+- optional three-group expression-reversal analysis with directional candidates, recovery fractions, quadrant plots and candidate heatmaps
 - optional multi-threshold DEG Excel export (`1-DEG/DEG_results.xlsx`)
 - optional unified HTML report (`RNAseq_report.html`) summarizing DEG/ORA/GSEA/QC outputs
 
@@ -448,6 +464,54 @@ completed and no failed ORA job, before a portable delivery can be exported.
 GSEA is intentionally not repeated by DEG threshold because it uses the full ranked gene list. The default rank is the DESeq2 Wald statistic (`stat`), while DEG calls, volcano plots, DEG heatmaps, ORA, and compareCluster follow the selected `DEG_LFC_COLUMN`. The default `DEG_LFC_COLUMN` is raw DESeq2 LFC to avoid under-calling DEG sets; shrunken LFC is still saved for every gene and can be selected for more conservative reporting or visualization.
 
 For low-DEG projects, append a clearly labelled exploratory row such as `name = "exploratory", p_cutoff = 0.05, log2fc = 0.5, p_column = "pvalue"`. This preserves the adjusted-P tiers while enabling hypothesis-generating ORA; it must not be used as the headline threshold or support a claim beyond E0/E1 without confirmation from adjusted-P or rank-based evidence.
+
+## Three-group expression reversal
+
+For a normal, disease and intervention design, General can screen genes whose
+disease effect and intervention effect point in opposite directions. Configure
+the three oriented comparisons and enable the submodule.
+
+```r
+COMPARISONS <- list(
+  c("Disease_vs_Normal",       "Disease",       "Normal"),
+  c("Intervention_vs_Disease", "Intervention",  "Disease"),
+  c("Intervention_vs_Normal",  "Intervention",  "Normal")
+)
+RUN_REVERSAL <- TRUE
+REVERSAL_ANALYSES <- list(
+  list(name = "intervention_rescue", normal = "Normal",
+       disease = "Disease", intervention = "Intervention")
+)
+```
+
+The module uses the existing DESeq2 fit and runs for every threshold. It writes
+auditable tables under `1-DEG/reversal/` plus a four-quadrant PDF and a
+candidate heatmap under `3-Visualization/<threshold>/Reversal/`. The two-effect
+intersection is a candidate screen. `rescue_fraction` and the direct
+intervention-vs-normal effect describe recovery magnitude. A non-significant
+intervention-vs-normal comparison does not prove equivalence.
+
+For a threshold-free directional ranking, set `RUN_REVERSAL_DPM <- TRUE`. The
+General workflow then calls ActivePathways DPM once per configured triplet,
+using raw DESeq2 `pvalue` values and log2FC values from `Disease vs Normal` and
+`Intervention vs Disease`. The fixed constraint vector is `c(1, -1)`, so the
+two effects are expected to point in opposite directions. Single-comparison
+cutoffs are not applied. BH correction is applied after p-value merging, and
+`REVERSAL_DPM_PADJ_CUTOFF` controls the candidate view only. The
+`Intervention vs Normal` contrast remains available for recovery description.
+
+```r
+RUN_REVERSAL_DPM <- TRUE
+REVERSAL_DPM_PADJ_CUTOFF <- 0.05
+```
+
+DPM results are written under `1-DEG/reversal_dpm/<analysis>/`, with a
+four-quadrant PDF under `3-Visualization/Reversal/<analysis>/`. ActivePathways
+is included in `install_dependencies.R` and `environment/renv.lock`. Existing
+environments that were installed before this dependency was added should
+restore the lock or install ActivePathways before enabling the switch. DPM
+candidates are a directional ranking and do not establish equivalence or
+mechanism.
 
 ## Topic Templates
 

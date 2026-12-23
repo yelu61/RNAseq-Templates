@@ -24,7 +24,7 @@ read_sample_metadata <- function(file, sample_names = NULL, sample_id_col = "sam
     }
     tab <- tab[sample_names, , drop = FALSE]
   }
-  protected <- c(sample_id_col, "sample", "condition", "batch", "pair_id", "patient_id", "subject_id")
+  protected <- c(sample_id_col, "sample", "condition", "batch", "pair_id", "patient_id", "subject_id", "animal_id")
   for (col in setdiff(names(tab), protected)) tab[[col]] <- type.convert(tab[[col]], as.is = TRUE)
   for (col in required_columns) {
     if (anyNA(tab[[col]])) stop("Missing values in sample metadata column: ", col)
@@ -52,14 +52,98 @@ validate_additive_design <- function(design_formula, col_data, condition_col = "
   invisible(design)
 }
 
-write_design_contract <- function(col_data, design_formula, comparisons, outdir = "0-Config") {
+# One categorical condition-by-modifier interaction. Use the same numeric
+# matrix for both Wald estimates and the optional reduced-model test.
+interaction_design <- function(col_data, formula, comparisons, modifier, weights) {
+  d <- as.data.frame(col_data)
+  term <- stats::terms(formula)
+  labels <- attr(term, "term.labels")
+  order <- attr(term, "order")
+  vars <- all.vars(formula)
+  if (!is.character(modifier) || length(modifier) != 1L || is.na(modifier) ||
+      modifier %in% c("condition", "sample", "pair_id", "patient_id") ||
+      !all(vars %in% names(d)) || attr(term, "response") || attr(term, "intercept") != 1L ||
+      !all(labels[order == 1] %in% names(d)) || !all(c("condition", modifier) %in% labels) ||
+      sum(order > 1) != 1 || !labels[order > 1] %in% c(paste("condition",modifier,sep=":"),
+                                                       paste(modifier,"condition",sep=":"))) {
+    stop("Expected one condition-by-factor interaction with both main effects and named additive covariates.")
+  }
+  if (anyNA(d[, vars, drop=FALSE])) stop("Missing interaction design metadata.")
+  for (v in vars) if (is.character(d[[v]])) d[[v]] <- factor(d[[v]])
+  if (!is.factor(d[[modifier]]) || is.ordered(d[[modifier]]) || !is.factor(d$condition) ||
+      nlevels(d[[modifier]]) < 2L) stop("Interaction modifier must be categorical with at least two levels.")
+  validate_comparisons(comparisons, levels(d$condition))
+  ids <- vapply(comparisons, function(x) x[[1]], character(1))
+  if (!is.list(weights) || anyDuplicated(names(weights)) || !setequal(ids, names(weights))) {
+    stop("Specify INTERACTION_CONTRASTS for exactly the named comparisons.")
+  }
+  nested <- "pair_id" %in% names(d)
+  if (nested) {
+    if (!"pair_id" %in% labels || any(table(d$pair_id, d$condition) != 1L)) {
+      stop("Paired interaction requires one complete observation per pair and condition.")
+    }
+    if (any(vapply(split(d[[modifier]],d$pair_id),function(x) length(unique(x))!=1L, logical(1)))) {
+      stop("Paired interaction requires the modifier to be constant within each pair.")
+    }
+  }
+  cells <- table(d$condition, d[[modifier]])
+  if (any(cells < 2L)) stop("Every condition-by-modifier cell requires at least two replicates.")
+  mm <- stats::model.matrix(formula, d)
+  assignment <- attr(mm, "assign")
+  # A subject fixed effect absorbs the between-subject modifier main
+  # effect. Remove those columns only, never prune arbitrary aliases.
+  keep <- if (nested) assignment != match(modifier, labels) else rep(TRUE, ncol(mm))
+  full <- mm[,keep,drop=FALSE]
+  if (any(!is.finite(full)) || anyDuplicated(colnames(full)) ||
+      qr(full)$rank != ncol(full)) stop("Interaction design is not full rank. Review confounding.")
+  if (nrow(full) <= ncol(full)) stop("Interaction model has no residual degrees of freedom.")
+  reduced <- mm[,keep & assignment != which(order > 1),drop=FALSE]
+  vectors <- list()
+  rows <- lapply(comparisons, function(cp) {
+    id <- cp[[1]]
+    w <- weights[[id]]
+    if (!is.numeric(w) || any(!is.finite(w)) || anyDuplicated(names(w)) ||
+        !(identical(as.numeric(w),1) || identical(sort(as.numeric(w)), c(-1,1)))) {
+      stop("Expected one +1 weight or a +1/-1 difference for ",id)
+    }
+    if (is.null(names(w)) || !all(names(w) %in% levels(d[[modifier]]))) {
+      stop("Unknown or unnamed interaction level for ",id)
+    }
+    contrast <- Reduce(`+`, lapply(names(w), function(level) {
+      frame <- d[c(1,1),,drop=FALSE]
+      frame$condition <- factor(cp[2:3],levels=levels(d$condition))
+      frame[[modifier]] <- factor(rep(level,2),levels=levels(d[[modifier]]))
+      x <- stats::model.matrix(formula, frame, contrasts.arg=attr(mm,"contrasts"))
+      w[[level]]*(x[1,keep]-x[2,keep])
+    }))
+    vectors[[id]] <<- contrast
+    data.frame(comparison=id,numerator=cp[[2]],denominator=cp[[3]],
+      coefficient=names(contrast),weight=as.numeric(contrast),
+      design_formula=paste(deparse(formula),collapse=" "),
+      estimand=paste(if (length(w)==1) "simple effect" else "difference of effects",
+                     modifier, paste(names(w),w,sep="=",collapse=", ")),
+      subject_absorbs_modifier=nested)
+  })
+  list(full=full,reduced=reduced,contrasts=vectors,weights=do.call(rbind,rows),nested=nested)
+}
+
+interaction_lrt <- function(dds, plan, alpha) {
+  # Reuse the full-model size factors and dispersions. Never pass the
+  # arbitrary last coefficient returned by results(LRT) to a directional plot.
+  fit <- DESeq2::nbinomLRT(dds,full=plan$full,reduced=plan$reduced,quiet=TRUE)
+  res <- as.data.frame(DESeq2::results(fit,alpha=alpha))
+  data.frame(feature_id=rownames(res),baseMean=res$baseMean,stat=res$stat,
+             df=ncol(plan$full)-ncol(plan$reduced),pvalue=res$pvalue,padj=res$padj)
+}
+
+write_design_contract <- function(col_data, design_formula, comparisons, outdir = "0-Config", plan = NULL) {
   col_data <- as.data.frame(col_data)
   # Preserve all categorical levels when constructing two hypothetical rows.
   # model.matrix() would otherwise infer a single level from a character column.
   for (name in intersect(all.vars(design_formula), names(col_data))) {
     if (is.character(col_data[[name]])) col_data[[name]] <- factor(col_data[[name]])
   }
-  design <- validate_additive_design(design_formula, col_data)
+  design <- if (is.null(plan)) validate_additive_design(design_formula, col_data) else plan$full
   validate_comparisons(comparisons, levels(col_data$condition))
   dir.create(outdir, recursive = TRUE, showWarnings = FALSE)
   meta <- as.data.frame(col_data)
@@ -68,6 +152,12 @@ write_design_contract <- function(col_data, design_formula, comparisons, outdir 
                    file.path(outdir, "sample_metadata_used.csv"), row.names = FALSE)
   utils::write.csv(data.frame(sample = rownames(design), design, check.names = FALSE),
                    file.path(outdir, "design_matrix.csv"), row.names = FALSE)
+  if (!is.null(plan)) {
+    utils::write.csv(plan$weights, file.path(outdir,"contrast_weights.csv"),row.names=FALSE)
+    utils::write.csv(data.frame(sample=rownames(plan$reduced),plan$reduced,check.names=FALSE),
+                     file.path(outdir,"reduced_design_matrix.csv"),row.names=FALSE)
+    return(invisible(design))
+  }
   weights <- do.call(rbind, lapply(comparisons, function(comp) {
     frame <- col_data[c(1, 1), , drop = FALSE]
     frame$condition <- factor(c(comp[2], comp[3]), levels = levels(col_data$condition))

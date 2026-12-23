@@ -8,6 +8,11 @@ to distinguish numerical defects from output and layout changes before reuse.
 
 ## Responsibilities
 
+For the development command-line path, see [锁定执行与交互设计](PRODUCTION_GENERAL.md).
+It documents direct count input, one categorical interaction, subject blocks,
+numeric Wald contrasts, the optional omnibus LRT and verified local export.
+The standard additive workflow remains the default.
+
 | Component | Responsibility |
 |---|---|
 | RNAseq-Templates | Shared analysis implementation, saved state, complete threshold outputs, execution status and portable export |
@@ -19,6 +24,65 @@ Inputs begin at expression matrices. FASTQ QC, alignment and quantification
 belong to the separate Upstream-Pipelines project. General differential
 expression requires raw counts; TPM/VST inputs are routed to appropriate
 downstream workflows rather than passed to DESeq2 as counts.
+
+<a id="bulk-rnaseq-handoff-v1"></a>
+
+## Optional upstream handoff
+
+The paired-end bulk workflow in Upstream-Pipelines and its independently
+distributed `bulk-rnaseq-upstream` skill can publish `bulk-rnaseq-handoff/v1`.
+For a [General configuration example](../templates/General/README.md#general-handoff)
+use `HANDOFF_FILE` in either interface. NULL keeps the legacy matrix path.
+
+The [JSON Schema](bulk-rnaseq-handoff-v1.schema.json) defines manifest fields.
+`tools/bulk_handoff.py` also checks the 11 local members and SHA-256 digests,
+completion, reference identity, paired fragment units, strand settings, sample
+and feature order, integer counts, assigned totals and QC status. General invokes
+this local reader with Python 3.9+ and parses its result with `jsonlite`.
+Keep the directory intact within the research project and outside the run.
+The reader never sources transferred files.
+
+| Members | Use |
+|---|---|
+| `counts.tsv`, `samples.tsv`, `features.tsv` | Unnormalized integer counts, authoritative design metadata, feature IDs, symbols and length in bp |
+| `sample_qc.tsv`, `multiqc_report.html` | Review alignment, assignment, optional measured rRNA, duplication estimates and individual reports |
+| `sample_manifest.tsv`, `fastq_sha256.tsv` | Sample, read-pair and BAM identities and input fingerprints |
+| `reference.meta.tsv`, `strandedness_evidence` | Version-2 reference fingerprints and reviewed strand evidence |
+| `run_manifest.tsv`, `tool_versions.tsv` | Upstream parameters, file identities and tool versions |
+
+QC failures block publication. Warnings identify samples for review and
+never remove them. Missing optional measurements remain NA. Protect QC,
+sample and path information when sharing results. A verified bundle alone
+does not assess confounding, biological replication or statistical power.
+
+For `bulk-rnaseq-analysis`, set `inputs.handoff` relative to the spec,
+`backend=rnaseq-templates`, `task=deg`, `input_scale=raw-counts` and
+`workflow.entry_interface=general-shared-stages`. Match `experimental_unit`
+and the feature ID type. Preflight binds the manifest and member hashes.
+General records a receipt at `0-Config/upstream_handoff.json` and the source
+inventory in `run_inputs.csv`. Native audit rechecks those against the bundle.
+Retain original reads and references for upstream replay.
+
+### Cross-repository engineering test
+
+Run from the RNAseq-Templates root with both skills available. Supply the
+directory containing both packages, either the shared discovery directory
+or the skills repository's `skills/`. The test needs Python 3.11+, Bash,
+HISAT2 including hisat2-build, SAMtools, featureCounts, FastQC, MultiQC,
+a SHA-256 utility and the General R environment including DESeq2.
+
+```bash
+python3 tests/integration_bulk_handoff.py \
+  --upstream ../Upstream-Pipelines --skills "$HOME/.agents/skills"
+```
+
+The test creates an isolated directory or accepts an empty `--project`.
+It builds a synthetic index, generates six paired-end libraries, checks
+both upstream implementations against the known fragment counts, verifies
+the analysis spec in audit mode and runs General directly on development
+code. It checks the paired design, effect directions, native audit and input
+registration. Audit mode retains `execution_ready=false`. Production use
+still requires the ordinary reviewed backend lock and capability binding.
 
 ## One implementation, two execution interfaces
 
@@ -114,8 +178,10 @@ interpretation even though their tables and figures are fully generated.
 |---|---|
 | Input/QC, DESeq2 fit, all-gene statistics | Calculated once |
 | Filtered DEG tables, counts, Excel, volcano and top-DEG heatmaps | Every declared tier |
-| GO/KEGG ORA, all/up/down results, ordinary plots, theme maps, enabled compareCluster | Every declared tier and applicable comparison/direction |
+| ORA, all/up/down results and collection summaries | Every declared tier × comparison × configured collection × direction |
 | DEG overlap, UpSet and Jaccard | Every declared tier where sets make the calculation applicable |
+| Expression reversal submodule | Every declared tier and every configured normal/disease/intervention triplet |
+| ActivePathways/DPM reversal ranking | Once per configured triplet, independent of `THRESHOLD_GRID` |
 | GSEA | Once per comparison using the full ranked gene list; independent of DEG screening tiers |
 | GSVA and fixed custom-gene analysis | Shared across tiers; recalculate when the corresponding gene sets change |
 
@@ -126,12 +192,152 @@ Full per-tier classification tables are retained under `1-DEG/marked/<threshold>
 Shared native paths remain `1-DEG/`, `2-GSEA/`, `3-Visualization/`; threshold
 plots are grouped below `3-Visualization/<threshold>/`.
 
+## Expression reversal submodule
+
+General can screen a three-condition normal/disease/intervention design for
+directional expression reversal without fitting another model. Set
+`RUN_REVERSAL <- TRUE` and define one or more entries in
+`REVERSAL_ANALYSES`.
+
+```r
+COMPARISONS <- list(
+  c("Disease_vs_Normal",       "PS19",       "WT"),
+  c("Intervention_vs_Disease", "CgAKO_PS19", "PS19"),
+  c("Intervention_vs_Normal",  "CgAKO_PS19", "WT")
+)
+
+RUN_REVERSAL <- TRUE
+REVERSAL_ANALYSES <- list(
+  list(name = "CgA_rescue", normal = "WT",
+       disease = "PS19", intervention = "CgAKO_PS19")
+)
+REVERSAL_NORMALIZATION_MARGIN <- NULL
+```
+
+The module orients the effects as follows.
+
+```text
+D = log2FC(Disease vs Normal)
+I = log2FC(Intervention vs Disease)
+R = log2FC(Intervention vs Normal)
+```
+
+A directional candidate has opposite signs for `D` and `I`, passes the
+configured P-value and LFC cutoffs in both source contrasts, and is recorded as
+`reversed_up` or `reversed_down`. The table also reports
+`rescue_fraction = -I / D`. Set a prespecified non-negative
+`REVERSAL_NORMALIZATION_MARGIN` to label `abs(R)` within that margin as
+`near_normal_estimate`. A non-significant intervention-vs-normal result alone
+does not establish equivalence.
+
+Every configured threshold writes the following native outputs.
+
+```text
+1-DEG/reversal/<analysis>/<threshold>/reversal_all_genes.csv
+1-DEG/reversal/<analysis>/<threshold>/reversal_candidates.csv
+1-DEG/reversal/<analysis>/<threshold>/reversal_set_sizes.csv
+1-DEG/reversal/<analysis>/<threshold>/reversal_contrasts.csv
+3-Visualization/<threshold>/Reversal/<analysis>/Reversal_quadrant.pdf
+3-Visualization/<threshold>/Reversal/<analysis>/Heatmap_reversal_candidates.pdf
+```
+
+The two-contrast intersection is a candidate screen. It does not provide a
+single unified FDR-controlled rescue test or establish mechanism. Use the
+stored effect sizes, sample-level heatmap, design metadata and orthogonal
+validation when interpreting a candidate.
+
+### Threshold-free DPM reversal ranking
+
+General can run ActivePathways DPM for each configured reversal triplet by
+setting `RUN_REVERSAL_DPM <- TRUE`.
+
+```r
+RUN_REVERSAL_DPM <- TRUE
+REVERSAL_DPM_PADJ_CUTOFF <- 0.05
+```
+
+DPM integrates the raw DESeq2 `pvalue` columns from the oriented contrasts
+`Disease vs Normal` and `Intervention vs Disease`. The `scores_direction`
+matrix contains their log2FC values and the constraints vector is
+`c(disease = 1, intervention = -1)`. This encodes the expected opposite
+direction for an expression rescue. The `Intervention vs Normal` contrast is
+retained in the table for recovery description and is not merged into DPM.
+
+The analysis does not apply per-comparison P-value or LFC cutoffs. It records
+the merged DPM P value, BH-adjusted value, rank, direction consistency and
+direct recovery fields for every feature. `reversal_dpm_candidates.csv` uses
+direction consistency plus `REVERSAL_DPM_PADJ_CUTOFF` as a reporting view. It
+does not turn the DPM ranking into an equivalence or mechanistic test.
+
+Native outputs are written to:
+
+```text
+1-DEG/reversal_dpm/<analysis>/reversal_dpm_all_genes.csv
+1-DEG/reversal_dpm/<analysis>/reversal_dpm_candidates.csv
+1-DEG/reversal_dpm/<analysis>/reversal_dpm_summary.csv
+1-DEG/reversal_dpm/<analysis>/reversal_dpm_set_sizes.csv
+1-DEG/reversal_dpm/<analysis>/reversal_dpm_contrasts.csv
+3-Visualization/Reversal/<analysis>/Reversal_DPM_quadrant.pdf
+```
+
+ActivePathways is a CRAN dependency recorded by `install_dependencies.R` and
+`environment/renv.lock`. The DPM branch remains opt-in. Enabling it in an
+older environment that has not restored the lock produces a failed `overlap`
+stage with an actionable installation message.
+
 `RUN_ORA`, `RUN_GSEA`, `RUN_GSVA` and `RUN_KEGG` explicitly control execution.
 `RUN_COMPARECLUSTER`, `RUN_TF_ANALYSIS` and `RUN_TME` control their respective
 analyses. Requested calculations that fail must not be silently relabelled as
 empty or disabled. Frozen references can be provided through `GO_REFERENCE`
 and `KEGG_REFERENCE`; the exact input contracts are documented alongside the
 enrichment helpers.
+
+## Stable identifiers and display labels
+
+The model key and the human-readable label are separate. Set `FEATURE_ID_COL`
+to the unique, stable identifier used for count modelling, set `FEATURE_ID_TYPE`
+to `symbol`, `ensembl`, `entrez` or `other`, and set
+`FEATURE_SYMBOL_COL` to the gene-symbol column used for figures and enrichment.
+`FEATURE_ENTREZ_COL` and `FEATURE_ANNOTATION_FILE` are optional frozen
+annotation inputs.
+
+General never replaces the DESeq2 row key with a non-unique symbol. All-gene
+and threshold tables retain `feature_id`, `gene_symbol`, `entrez_id` and
+`annotation_status`. Duplicate symbols are collapsed only in the VST
+display/scoring matrix, after model fitting, by retaining the feature with the
+highest mean transformed expression; model statistics remain feature-level.
+Unmapped rows remain auditable in DEG tables and are omitted from symbol-based
+enrichment and plot labels. The backward-compatible default is `symbol`;
+Ensembl input must use `FEATURE_ID_TYPE <- "ensembl"` and provide a symbol
+column or annotation file.
+
+`1-DEG/vsd_feature_matrix.csv` always retains stable IDs.
+`1-DEG/vsd_matrix.csv` uses symbols when symbol annotation is present;
+otherwise its first column is named `feature_id` rather than claiming symbols.
+
+## Multi-collection ORA and GSEA
+
+`ENRICHMENT_COLLECTIONS` is the module-level registry for frozen GO branches,
+Reactome, KEGG, Hallmark or other Entrez TERM2GENE/GSON collections. `NULL`
+keeps the legacy `GO_REFERENCE`/`KEGG_REFERENCE` behavior. For example:
+
+```r
+ENRICHMENT_COLLECTIONS <- list(
+  GO_BP = list(type = "GO", reference = "/refs/go.rds", ontology = "BP", version = "frozen-2026"),
+  REACTOME = list(type = "CUSTOM", reference = "/refs/reactome.rds", version = "2026-10"),
+  KEGG = list(type = "KEGG", reference = "/refs/kegg.rds", version = "2026-10"),
+  HALLMARK = list(type = "CUSTOM", reference = "/refs/hallmark.rds", version = "MSigDB-H-2026.1")
+)
+ORA_UNIVERSE_MODE <- "eligible_tested"
+```
+
+Custom references are mandatory and use Entrez IDs. General writes
+`2-GSEA/ORA_collection_status.csv` for the complete threshold × comparison ×
+collection × all/up/down grid and `2-GSEA/GSEA_collection_status.csv` for the
+comparison × collection grid. `eligible_tested` builds each ORA universe from
+features with a finite tier-specific P/FDR and a usable symbol; `fixed` uses
+the filtered display-expression universe. Frozen references are checksummed,
+snapshotted under `0-Config/`, and included in the native manifest.
 
 ## Reuse saved results through a derivative
 
@@ -151,9 +357,11 @@ derive_general_workflow(
 | Change | Recalculation |
 |---|---|
 | Threshold grid, default tier, DEG P/LFC column | Threshold tables, DEG plots, ORA and overlap for the full current grid; reuse the fitted model and ranked GSEA |
+| Enrichment registry/reference, ORA universe, `RUN_ORA`/`RUN_GSEA`/`RUN_KEGG` | Recalculate affected ORA/GSEA stages plus report/finalize; reuse the model |
 | `KEY_GENES` | Selected-gene analysis |
 | `custom_gene_sets` | GSVA and custom-gene analysis |
 | `GROUP_COLORS` | Standard DEG, selected/custom-gene and GSVA figures; saved GSVA scores are reused. Optional TME figures are outside this color override |
+| `RUN_REVERSAL`, `REVERSAL_ANALYSES`, `REVERSAL_NORMALIZATION_MARGIN` | Recalculate the `overlap` stage and report/finalize; reuse the fitted model and all-gene contrast tables |
 | `REPORT_TITLE` | Summary text; reuse scientific calculations |
 | Input/sample/design/model settings | New full analysis; rejected as derivative overrides |
 
@@ -169,8 +377,10 @@ explicitly composing it with the verified parent.
 
 ## Execution status and acceptance
 
-`workflow_status.csv` records all 14 stages. `workflow_jobs.csv` and
-`2-GSEA/ORA_job_status.csv` provide finer task detail where applicable. States
+`workflow_status.csv` records all 14 stages. `workflow_jobs.csv`, the legacy
+`2-GSEA/ORA_job_status.csv`, and collection-mode
+`2-GSEA/ORA_collection_status.csv` / `GSEA_collection_status.csv` provide finer
+task detail. States
 distinguish `completed`, `empty`, `not_applicable`, `disabled`, `failed`,
 `pending` and `running`; only derivative stages may be `reused`.
 

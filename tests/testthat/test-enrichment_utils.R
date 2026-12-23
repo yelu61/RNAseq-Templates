@@ -17,6 +17,79 @@ test_that("build_multi_comparison_enrich_df handles empty list", {
   expect_equal(nrow(out), 0)
 })
 
+test_that("collection registry accepts frozen custom collections and legacy defaults", {
+  frozen <- data.frame(term = rep(c("A", "B"), each = 2), gene = as.character(1:4))
+  custom <- normalize_enrichment_collections(list(
+    Hallmark = list(type = "CUSTOM", reference = frozen, run_ora = TRUE, run_gsea = TRUE),
+    GO_BP = list(type = "GO", reference = frozen, ontology = "BP")
+  ))
+  expect_setequal(names(custom), c("Hallmark", "GO_BP"))
+  expect_identical(custom$Hallmark$type, "CUSTOM")
+  expect_identical(custom$GO_BP$ontology, "BP")
+  expect_error(normalize_enrichment_collections(list(Bad = list(type = "CUSTOM"))), "reference")
+
+  legacy <- normalize_enrichment_collections(NULL, go_reference = frozen,
+    kegg_reference = frozen, run_kegg = FALSE)
+  expect_setequal(names(legacy), c("GO", "KEGG"))
+  expect_false(legacy$KEGG$run_ora)
+})
+
+test_that("eligible ORA universe follows each threshold p-value column", {
+  result <- data.frame(gene_symbol = c("A", "B", "C"),
+    gene_name = c("id1", "id2", "id3"), pvalue = c(.01, .02, .03),
+    padj = c(.02, NA, .04), stat = 1:3, log2FoldChange = c(2, 2, -2))
+  grid <- data.frame(name = c("adjusted", "nominal"), p_cutoff = .05,
+    log2fc = 1, p_column = c("padj", "pvalue"))
+  expect_identical(eligible_enrichment_features(result, grid[1, ], "padj"), c("A", "C"))
+  expect_identical(eligible_enrichment_features(result, grid[2, ], "padj"), c("A", "B", "C"))
+})
+
+test_that("collection ORA emits the complete threshold comparison collection direction grid", {
+  env <- new.env(parent = environment(run_threshold_ora_collections))
+  run <- run_threshold_ora_collections
+  environment(run) <- env
+  env$map_symbols_to_entrez <- function(symbols, org_db) {
+    data.frame(SYMBOL = symbols, ENTREZID = symbols, stringsAsFactors = FALSE)
+  }
+  env$run_collection_ora_job <- function(...) ora_job_result(status = "empty", reason = "fixture")
+  res <- data.frame(gene_name = paste0("id", 1:3), gene_symbol = LETTERS[1:3],
+    pvalue = c(.01, .02, .03), padj = c(.02, .03, .04),
+    log2FoldChange = c(2, -2, 1.5), stat = c(3, -2, 1))
+  grid <- data.frame(name = c("adjusted", "nominal"), p_cutoff = .05,
+    log2fc = 1, p_column = c("padj", "pvalue"))
+  collections <- setNames(rep(list(list(type = "GO", run_gsea = FALSE)), 4),
+    c("GO", "REACTOME", "KEGG", "HALLMARK"))
+  root <- tempfile("ora-collection-grid-"); on.exit(unlink(root, recursive = TRUE))
+  out <- run(list(A = res, B = res), grid, collections, org_db = NULL,
+    organism = "hsa", outdir = root, plotdir = file.path(root, "plots"))
+  expect_equal(nrow(out$status), 2 * 2 * 4 * 3)
+  expect_setequal(unique(out$status$threshold), grid$name)
+  expect_setequal(unique(out$status$comparison), c("A", "B"))
+  expect_setequal(unique(out$status$collection), names(collections))
+  expect_setequal(unique(out$status$direction), c("all", "up", "down"))
+  expect_true(file.exists(file.path(root, "ORA_collection_status.csv")))
+})
+
+test_that("collection GSEA emits every comparison collection job", {
+  env <- new.env(parent = environment(run_gsea_collections))
+  run <- run_gsea_collections
+  environment(run) <- env
+  env$make_entrez_ranked_list <- function(gene_list, org_db) gene_list
+  env$run_go_gsea <- function(...) NULL
+  res <- data.frame(gene_name = paste0("id", 1:12), gene_symbol = paste0("G", 1:12),
+    stat = seq(6, -5), stringsAsFactors = FALSE)
+  collections <- setNames(rep(list(list(type = "GO", run_ora = FALSE)), 4),
+    c("GO", "REACTOME", "KEGG", "HALLMARK"))
+  root <- tempfile("gsea-collection-grid-"); on.exit(unlink(root, recursive = TRUE))
+  out <- run(list(A = res, B = res), collections, org_db = NULL, organism = "hsa",
+    outdir = root, plotdir = file.path(root, "plots"))
+  expect_equal(nrow(out$status), 2 * 4)
+  expect_setequal(unique(out$status$comparison), c("A", "B"))
+  expect_setequal(unique(out$status$collection), names(collections))
+  expect_true(all(out$status$status == "empty"))
+  expect_true(file.exists(file.path(root, "GSEA_collection_status.csv")))
+})
+
 test_that("build_multi_comparison_enrich_df binds comparison column", {
   df1 <- data.frame(
     ID = "GO:001",

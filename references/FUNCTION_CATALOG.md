@@ -61,8 +61,25 @@ job records accompany the delivery so absent/inapplicable plots remain explainab
   Standardize and validate `THRESHOLD_GRID`.
 - `run_deseq2_model(count_data, col_data, design_formula)`
   Build DESeqDataSet and run `DESeq()`.
-- `extract_deseq2_results(dds, comparisons, ...)`
-  Extract + shrink DESeq2 contrasts; returns list of result tables.
+- `annotate_result_features(result, feature_annotation)` / `result_feature_column(res_df, purpose)`
+  Preserve stable model IDs while selecting mapped symbols for display and enrichment.
+- `extract_deseq2_results(dds, comparisons, ..., feature_annotation)`
+  Extract + shrink DESeq2 contrasts; returns annotated result tables.
+- `validate_reversal_analyses(reversal_analyses, group_levels)`
+  Validate normal/disease/intervention triplets used by the expression-reversal submodule.
+- `resolve_reversal_contrast(comparisons, numerator, denominator, role)`
+  Locate an oriented source contrast and record whether its stored effect needs sign inversion.
+- `build_reversal_table(res_list, comparisons, analysis, pvalue_thresh, log2fc_thresh, ...)`
+  Integrate three contrasts, classify directional candidates and calculate recovery fractions.
+- `write_reversal_outputs(reversal_result, outdir, threshold, analysis_name)`
+  Write all-gene, candidate, set-size and contrast-audit CSVs for one threshold.
+- `build_reversal_dpm_table(res_list, comparisons, analysis, ...)`
+  Merge raw P values from the two directional reversal contrasts with
+  `ActivePathways::merge_p_values(method = "DPM")`, apply BH correction, and
+  retain recovery descriptors from the intervention-vs-normal contrast.
+- `write_reversal_dpm_outputs(dpm_result, outdir, analysis_name)`
+  Write the complete DPM ranking, candidate view, summary, set sizes and
+  contrast-audit CSVs.
 - `validate_pvalue_column(res_df, pvalue_column)`
   Check p-value column exists.
 - `validate_lfc_column(res_df, lfc_column)`
@@ -106,6 +123,10 @@ job records accompany the delivery so absent/inapplicable plots remain explainab
 
 ## `enrichment_utils.R` — enrichment execution
 
+- `normalize_enrichment_collections(collections, ...)`
+  Validate the named GO/KEGG/custom collection registry and frozen reference/cutoff contract.
+- `eligible_enrichment_features(res_df, threshold, default_pvalue_column)`
+  Select the comparison- and tier-specific tested feature universe.
 - `resolve_enrichment_reference(reference)`
   Resolve frozen Entrez TERM2GENE/TERM2NAME tables, file paths, GSON or RDS references; preserve explicit GO ontology assignments.
 - `map_symbols_to_entrez(symbols, org_db)`
@@ -128,6 +149,10 @@ job records accompany the delivery so absent/inapplicable plots remain explainab
   Export the complete table and a companion `_quality.csv`, including zero-significant results.
 - `run_threshold_ora(res_list, threshold_grid, org_db, ...)`
   Execute all declared tiers, comparisons, GO/KEGG databases and all/up/down directions; return results, summary and job statuses, preserving empty outputs and explicit failures.
+- `run_threshold_ora_collections(...)`
+  Execute the complete threshold × comparison × collection × direction grid and write its status table.
+- `run_gsea_collections(...)`
+  Execute every comparison × collection ranked-analysis job and write its status table.
 - `enrich_result_to_df(enrich_result)`
   Safe conversion to data frame.
 - `build_multi_comparison_enrich_df(result_map, ...)`
@@ -146,8 +171,12 @@ job records accompany the delivery so absent/inapplicable plots remain explainab
 
 - `read_count_table(input_file, input_format)`
   Read TSV/CSV/Excel count table.
-- `summarize_raw_input(rawcount, gene_name_col, ...)`
+- `summarize_raw_input(rawcount, feature_id_col, ...)`
   QC summary of raw input.
+- `build_feature_annotation(...)` / `align_feature_annotation(...)`
+  Validate a one-row-per-stable-ID annotation and align it to the model matrix.
+- `collapse_expression_to_symbols(expression, annotation)`
+  Build the post-model symbol display/scoring matrix without changing feature-level statistics.
 - `detect_count_columns(rawcount, gene_name_col, ...)`
   Identify count columns.
 - `validate_sample_design(...)`
@@ -267,6 +296,9 @@ job records accompany the delivery so absent/inapplicable plots remain explainab
   EnhancedVolcano PDF.
 - `plot_expression_heatmap_pdf(mat, filename, ...)`
   ComplexHeatmap expression heatmap.
+- `plot_reversal_quadrant_pdf(reversal_table, filename, ...)`
+  Plot Disease-vs-Normal against Intervention-vs-Disease effects and label
+  standard or DPM reversal candidates through configurable columns.
 - `format_p_for_label(p)`
   Format p-value labels.
 - `pairwise_effect_table(...)`

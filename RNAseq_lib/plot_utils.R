@@ -565,11 +565,15 @@ plot_volcano_pdf <- function(res_df, comp_name, pvalue_thresh, log2fc_thresh, fi
   validate_pvalue_column(res_df, pvalue_column)
   validate_lfc_column(res_df, lfc_column)
   res <- res_df[!is.na(res_df[[pvalue_column]]) & !is.na(res_df[[lfc_column]]), ]
+  label_column <- if ("gene_symbol" %in% names(res) && any(!is.na(res$gene_symbol) & nzchar(res$gene_symbol))) "gene_symbol" else "gene_name"
+  labels <- as.character(res[[label_column]])
+  labels[is.na(labels) | !nzchar(labels)] <- ""
   top_genes <- res |>
     dplyr::filter(.data[[pvalue_column]] < pvalue_thresh, abs(.data[[lfc_column]]) > log2fc_thresh) |>
     dplyr::arrange(.data[[pvalue_column]]) |>
     utils::head(15) |>
-    dplyr::pull(gene_name)
+    dplyr::pull(.data[[label_column]])
+  top_genes <- top_genes[!is.na(top_genes) & nzchar(top_genes)]
 
   keyvals <- rep("darkgrey", nrow(res))
   names(keyvals) <- rep("Not-significant", nrow(res))
@@ -581,7 +585,7 @@ plot_volcano_pdf <- function(res_df, comp_name, pvalue_thresh, log2fc_thresh, fi
 
   p <- EnhancedVolcano::EnhancedVolcano(
     res,
-    lab = res$gene_name,
+    lab = labels,
     x = lfc_column,
     y = pvalue_column,
     selectLab = top_genes,
@@ -684,6 +688,66 @@ plot_expression_heatmap_pdf <- function(mat, filename, title = NULL, group = NUL
     ComplexHeatmap::draw(ht, heatmap_legend_side = "right", annotation_legend_side = "right")
   })
   invisible(ht)
+}
+
+# Plot the two effect axes used by expression-reversal analysis. The x-axis is
+# Disease vs Normal and the y-axis is Intervention vs Disease, so candidates
+# with opposing effects occupy the two reversal quadrants.
+plot_reversal_quadrant_pdf <- function(reversal_table, filename,
+                                       title = "Expression reversal across contrasts",
+                                       label_column = NULL, max_labels = 12,
+                                       width = 7.2, height = 6.5,
+                                       candidate_column = "reversal_candidate",
+                                       direction_column = "reversal_direction",
+                                       candidate_label = "directional reversal candidates") {
+  required <- c("disease_log2FoldChange", "intervention_log2FoldChange",
+                candidate_column, direction_column)
+  missing <- setdiff(required, colnames(reversal_table))
+  if (length(missing)) stop("Reversal quadrant table is missing: ", paste(missing, collapse = ", "))
+  df <- as.data.frame(reversal_table, stringsAsFactors = FALSE)
+  df <- df[is.finite(df$disease_log2FoldChange) & is.finite(df$intervention_log2FoldChange), , drop = FALSE]
+  if (!nrow(df)) return(invisible(NULL))
+  df$point_class <- "other"
+  df$point_class[df[[candidate_column]] & df[[direction_column]] == "reversed_up"] <- "reversed_up"
+  df$point_class[df[[candidate_column]] & df[[direction_column]] == "reversed_down"] <- "reversed_down"
+  df$point_class <- factor(df$point_class, levels = c("other", "reversed_up", "reversed_down"))
+  if (is.null(label_column) || !label_column %in% colnames(df)) {
+    label_column <- if ("gene_symbol" %in% colnames(df) &&
+                        any(!is.na(df$gene_symbol) & nzchar(df$gene_symbol))) "gene_symbol" else "feature_id"
+  }
+  label_df <- df[df[[candidate_column]] & !is.na(df[[label_column]]) & nzchar(df[[label_column]]), , drop = FALSE]
+  if (nrow(label_df) && all(c("disease_padj", "intervention_padj") %in% colnames(label_df))) {
+    label_df$.label_score <- pmax(label_df$disease_padj, label_df$intervention_padj, na.rm = TRUE)
+    label_df <- label_df[order(label_df$.label_score, -abs(label_df$disease_log2FoldChange),
+                               -abs(label_df$intervention_log2FoldChange)), , drop = FALSE]
+  }
+  label_df <- utils::head(label_df, max(0L, as.integer(max_labels)))
+  p <- ggplot2::ggplot(df, ggplot2::aes(x = .data$disease_log2FoldChange,
+                                        y = .data$intervention_log2FoldChange,
+                                        color = .data$point_class)) +
+    ggplot2::geom_hline(yintercept = 0, color = "#777777", linewidth = 0.35) +
+    ggplot2::geom_vline(xintercept = 0, color = "#777777", linewidth = 0.35) +
+    ggplot2::geom_point(size = 1.25, alpha = 0.62, na.rm = TRUE) +
+    ggplot2::scale_color_manual(values = c(other = "#BDBDBD", reversed_up = "#D6604D",
+                                           reversed_down = "#4393C3"), drop = FALSE) +
+    ggplot2::labs(
+      title = title,
+      subtitle = paste0(sum(df[[candidate_column]], na.rm = TRUE), " ", candidate_label),
+      x = "Disease vs Normal (log2FC)", y = "Intervention vs Disease (log2FC)",
+      color = NULL
+    ) +
+    theme_publication(base_size = 9) +
+    ggplot2::theme(legend.position = "top", plot.margin = ggplot2::margin(8, 18, 8, 8))
+  if (nrow(label_df)) {
+    p <- p + ggrepel::geom_text_repel(
+      data = label_df,
+      ggplot2::aes(label = .data[[label_column]]),
+      size = 2.7, max.overlaps = Inf, box.padding = 0.35,
+      point.padding = 0.15, min.segment.length = 0, show.legend = FALSE
+    )
+  }
+  save_pdf_plot(p, filename, width = width, height = height)
+  invisible(p)
 }
 
 # WGCNA uses base graphics, so keep its diagnostic figures under the same

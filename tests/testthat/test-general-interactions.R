@@ -1,0 +1,63 @@
+test_that("interaction comparisons are explicit cell differences and differences of differences", {
+  d <- expand.grid(condition=c("C","T"), arm=c("A","B"), batch=c("B1","B2"), rep=1:2)
+  comps <- list(c("at_B","T","C"), c("B_minus_A","T","C"))
+  weights <- list(at_B=c(B=1), B_minus_A=c(B=1,A=-1))
+  plan <- interaction_design(d, ~ batch + condition * arm, comps, "arm", weights)
+  expect_equal(unname(plan$contrasts$at_B), c(0,0,1,0,1))
+  expect_equal(unname(plan$contrasts$B_minus_A), c(0,0,0,0,1))
+  expect_identical(ncol(plan$full) - ncol(plan$reduced), 1L)
+  rev <- interaction_design(d, ~ batch + condition * arm, list(c("rev","C","T")),
+                            "arm", list(rev=c(B=1,A=-1)))
+  expect_equal(rev$contrasts$rev, -plan$contrasts$B_minus_A)
+  expect_error(interaction_design(d,~condition*arm,comps,"arm",weights[1]),"exactly")
+  weights$at_B <- c(C=1)
+  expect_error(interaction_design(d,~condition*arm,comps,"arm",weights),"level")
+  weights$at_B <- c(B=2)
+  expect_error(interaction_design(d,~condition*arm,comps,"arm",weights),"weight")
+  weights$at_B <- c(B=1)
+  expect_error(interaction_design(d,~condition*arm*batch,comps,"arm",weights),"interaction")
+  expect_error(interaction_design(d[1:4,],~condition*arm,comps,"arm",weights),"replicat")
+  d$aliased <- d$condition
+  expect_error(interaction_design(d,~aliased+condition*arm,comps,"arm",weights),"rank")
+})
+
+test_that("paired longitudinal design drops only the group intercept absorbed by subject", {
+  d <- expand.grid(condition=c("pre","post"),pair_id=paste0("P",1:6))
+  d$arm <- factor(rep(c("A","B"),each=6))
+  comp <- list(c("delta","post","pre"))
+  w <- list(delta=c(B=1,A=-1))
+  p <- interaction_design(d, ~pair_id + condition*arm, comp, "arm", w)
+  expect_true(p$nested)
+  expect_equal(ncol(p$full),8L)
+  expect_equal(qr(p$full)$rank,8L)
+  expect_equal(drop(p$full %*% unname(p$contrasts$delta)) |> unname(), c(rep(0,6),rep(c(0,1),3)))
+  expect_error(interaction_design(d[-1,],~pair_id + condition*arm,comp,"arm",w),"complete")
+  d$arm[1] <- "B"
+  expect_error(interaction_design(d,~pair_id + condition*arm,comp,"arm",w),"constant")
+})
+
+test_that("DESeq2 interaction agrees with independent cell means and excludes LFC from omnibus LRT", {
+  skip_if_not_installed("DESeq2")
+  set.seed(723)
+  d <- expand.grid(condition=c("C","T"), arm=c("A","B"), rep=1:4)
+  rownames(d) <- paste0("s", seq_len(nrow(d)))
+  x <- matrix(rnbinom(240L*nrow(d), mu=50, size=12), nrow=240,
+              dimnames=list(paste0("g",1:240),rownames(d)))
+  x[1:24,d$condition=="T" & d$arm=="B"] <- 6L*x[1:24,d$condition=="T" & d$arm=="B"]
+  comps <- list(c("delta","T","C"))
+  p <- interaction_design(d,~condition*arm,comps,"arm",list(delta=c(B=1,A=-1)))
+  dds <- DESeq2::DESeqDataSetFromMatrix(x,d,p$full)
+  fit <- DESeq2::DESeq(dds,quiet=TRUE,fitType="mean",minReplicatesForReplace=Inf)
+  res <- extract_deseq2_results(fit,comps,shrink_type="ashr",contrast_vectors=p$contrasts)$delta
+  cell <- factor(paste0(d$condition,d$arm),levels=c("CA","TA","CB","TB"))
+  alt <- DESeq2::nbinomWaldTest(fit,modelMatrix=model.matrix(~0+cell),quiet=TRUE)
+  ref <- as.data.frame(DESeq2::results(alt,contrast=c(1,-1,-1,1)))
+  expect_equal(res$log2FoldChange_raw,ref$log2FoldChange,tolerance=1e-4)
+  expect_equal(res$stat,ref$stat,tolerance=1e-4)
+  expect_true(median(res$log2FoldChange_raw[1:24])>1)
+  omnibus <- interaction_lrt(fit,p,0.1)
+  expect_equal(nrow(omnibus),nrow(x))
+  expect_true(all(omnibus$df==1))
+  expect_false(any(grepl("FoldChange",names(omnibus))))
+  expect_equal(omnibus$pvalue,pchisq(omnibus$stat,1,lower.tail=FALSE),tolerance=1e-6)
+})

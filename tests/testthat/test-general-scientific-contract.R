@@ -73,3 +73,78 @@ test_that('empty sets remain part of the actual General overlap output', {
   expect_equal(nrow(read.csv('3-Visualization/test/DEG_overlap_sig_common_genes.csv')),0)
   expect_equal(read.csv('3-Visualization/test/DEG_overlap_sig_set_sizes.csv')$genes,c(1,1,0))
 })
+
+test_that('General overlap stage writes configured expression-reversal outputs', {
+  root <- if(exists('repo_root')) repo_root else rprojroot::find_root(rprojroot::is_git_root)
+  code <- new.env();sys.source(file.path(root,'templates/General/pipeline.R'),code)
+  ids <- c('g_partial_up','g_partial_down','g_not_reversed','g_weak_disease',
+    'g_near_normal','g_overshoot')
+  result <- function(lfc) data.frame(
+    feature_id=ids, gene_name=ids, gene_symbol=toupper(ids),
+    log2FoldChange_raw=lfc, lfcSE_raw=.2, pvalue=.001, padj=.002,
+    stringsAsFactors=FALSE)
+  comparisons <- list(
+    c('Disease_vs_Normal','Disease','Normal'),
+    c('Intervention_vs_Disease','Intervention','Disease'),
+    c('Intervention_vs_Normal','Intervention','Normal'))
+  results <- list(
+    Disease_vs_Normal=result(c(-2,2,2,.2,-2,2)),
+    Intervention_vs_Disease=result(c(1.2,-1.2,-.5,.8,2,-3)),
+    Intervention_vs_Normal=result(c(-1,1,1.5,.2,0,-1)))
+  e <- new.env(parent=globalenv())
+  e$THRESHOLD_GRID <- data.frame(name='standard',p_cutoff=.05,log2fc=1,
+    stringsAsFactors=FALSE)
+  e$DEG_PVALUE_COLUMN <- 'padj';e$DEG_LFC_COLUMN <- 'log2FoldChange_raw'
+  e$deg_by_threshold <- list(standard=lapply(results, mark_deg_by_threshold,
+    pvalue_thresh=.05, log2fc_thresh=1, pvalue_column='padj', lfc_column='log2FoldChange_raw'))
+  e$RUN_REVERSAL <- TRUE
+  e$RUN_REVERSAL_DPM <- TRUE
+  e$REVERSAL_DPM_PADJ_CUTOFF <- .05
+  e$reversal_definitions <- validate_reversal_analyses(list(
+    list(name='fixture_rescue',normal='Normal',disease='Disease',intervention='Intervention')),
+    c('Normal','Disease','Intervention'))
+  e$REVERSAL_NORMALIZATION_MARGIN <- .1
+  e$res_list <- results;e$COMPARISONS <- comparisons
+  e$vsd_mat <- matrix(seq_len(length(ids)*6),nrow=length(ids),
+    dimnames=list(toupper(ids),paste0('s',1:6)))
+  e$colData <- data.frame(condition=factor(rep(c('Normal','Disease','Intervention'),each=2),
+    levels=c('Normal','Disease','Intervention')),row.names=paste0('s',1:6))
+  e$GROUP_LEVELS <- c('Normal','Disease','Intervention')
+  e$group_colors <- c(Normal='#777777',Disease='#CC79A7',Intervention='#56B4E9')
+  e$safe_plot_name <- function(x) gsub('[^A-Za-z0-9_.-]+','_',x)
+  e$record_general_job <- function(...) invisible(NULL)
+  e$plot_deg_upset_pdf <- function(...) invisible(NULL)
+  e$plot_deg_overlap_heatmap_pdf <- function(...) invisible(NULL)
+  e$plot_reversal_quadrant_pdf <- function(reversal_table, filename, ...) {
+    dir.create(dirname(filename), recursive=TRUE, showWarnings=FALSE)
+    file.create(filename)
+    invisible(NULL)
+  }
+  e$build_reversal_dpm_table <- function(res_list, comparisons, analysis, ...) {
+    build_reversal_dpm_table(
+      res_list, comparisons, analysis, dpm_padj_cutoff = .05,
+      dpm_fn = function(p_values, scores_direction, constraints_vector) {
+        stats::setNames(rowMeans(p_values), rownames(p_values))
+      }
+    )
+  }
+  e$plot_expression_heatmap_pdf <- function(mat, filename, ...) {
+    dir.create(dirname(filename), recursive=TRUE, showWarnings=FALSE)
+    file.create(filename)
+    invisible(NULL)
+  }
+  withr::local_dir(withr::local_tempdir())
+  eval(code$general_stage_code$overlap,e)
+  candidates <- read.csv('1-DEG/reversal/fixture_rescue/standard/reversal_candidates.csv')
+  expect_equal(nrow(candidates),4)
+  expect_true(file.exists('1-DEG/reversal/fixture_rescue/standard/reversal_all_genes.csv'))
+  expect_true(file.exists('1-DEG/reversal/fixture_rescue/standard/reversal_contrasts.csv'))
+  expect_true(file.exists('3-Visualization/standard/Reversal/fixture_rescue/Reversal_quadrant.pdf'))
+  expect_true(file.exists('3-Visualization/standard/Reversal/fixture_rescue/Heatmap_reversal_candidates.pdf'))
+  dpm_candidates <- read.csv('1-DEG/reversal_dpm/fixture_rescue/reversal_dpm_candidates.csv')
+  expect_gt(nrow(dpm_candidates), 0)
+  expect_true(file.exists('1-DEG/reversal_dpm/fixture_rescue/reversal_dpm_all_genes.csv'))
+  expect_true(file.exists('1-DEG/reversal_dpm/fixture_rescue/reversal_dpm_summary.csv'))
+  expect_true(file.exists('1-DEG/reversal_dpm/fixture_rescue/reversal_dpm_contrasts.csv'))
+  expect_true(file.exists('3-Visualization/Reversal/fixture_rescue/Reversal_DPM_quadrant.pdf'))
+})

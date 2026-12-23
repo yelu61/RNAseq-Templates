@@ -33,15 +33,29 @@
     stop("Cannot export an incomplete or failed workflow: ",
          paste(status$stage[is.na(status$status) | !status$status %in% acceptable], collapse = ", "))
   }
-  jobs_file <- file.path(run_dir, "2-GSEA", "ORA_job_status.csv")
-  if (status$status[status$stage == "ora"] %in% c("completed", "empty") && !file.exists(jobs_file)) {
-    stop("Missing ORA_job_status.csv for an executed ORA stage.")
+  ora_status_files <- file.path(run_dir, "2-GSEA", c("ORA_collection_status.csv", "ORA_job_status.csv"))
+  available_ora_status <- ora_status_files[file.exists(ora_status_files)]
+  if (status$status[status$stage == "ora"] %in% c("completed", "empty") && !length(available_ora_status)) {
+    stop("Missing ORA status table for an executed ORA stage.")
   }
-  if (file.exists(jobs_file)) {
+  for (jobs_file in available_ora_status) {
     .delivery_files(jobs_file)
     jobs <- utils::read.csv(jobs_file, stringsAsFactors = FALSE, check.names = FALSE)
     if (!"status" %in% names(jobs) || anyNA(jobs$status) || any(!jobs$status %in% setdiff(acceptable, "reused"))) {
       stop("Cannot export incomplete or failed ORA jobs.")
+    }
+  }
+  collection_mode <- file.exists(file.path(run_dir, "2-GSEA", "ORA_collection_status.csv")) ||
+    !is.null(.delivery_config_value(run_dir, "ENRICHMENT_COLLECTIONS"))
+  gsea_status_file <- file.path(run_dir, "2-GSEA", "GSEA_collection_status.csv")
+  if (collection_mode && status$status[status$stage == "gsea"] %in% c("completed", "empty") && !file.exists(gsea_status_file)) {
+    stop("Missing GSEA_collection_status.csv for a collection-mode GSEA stage.")
+  }
+  if (file.exists(gsea_status_file)) {
+    .delivery_files(gsea_status_file)
+    jobs <- utils::read.csv(gsea_status_file, stringsAsFactors = FALSE, check.names = FALSE)
+    if (!"status" %in% names(jobs) || anyNA(jobs$status) || any(!jobs$status %in% setdiff(acceptable, "reused"))) {
+      stop("Cannot export incomplete or failed GSEA collection jobs.")
     }
   }
   status
@@ -80,13 +94,15 @@
     module <- "09_other"
     if (root %in% c("1-DEG", "1-DEG_Timepoint")) {
       module <- "02_degs"
-      if (name %in% c("vsd_matrix.csv", "colData.csv", "Duplicated_gene_symbols.csv")) module <- "01_qc"
+      if (name %in% c("vsd_matrix.csv", "vsd_feature_matrix.csv", "feature_annotation.csv",
+                      "colData.csv", "Duplicated_gene_symbols.csv", "Duplicated_feature_ids.csv")) module <- "01_qc"
     } else if (root == "2-GSEA") {
       module <- if (grepl("ORA|CompareCluster", path, ignore.case = TRUE)) "03_ORA" else "04_GSEA"
       if (grepl("^(GSVA|TF_)", name)) module <- "05_custom_genes"
     } else if (root == "3-Visualization") {
       module <- "01_qc"
       if (grepl("(DEG|Volcano|Overlap|overlap)", rest)) module <- "02_degs"
+      if (grepl("Reversal|reversal", rest, ignore.case = TRUE)) module <- "02_degs"
       if (grepl("GSEA", rest)) module <- "04_GSEA"
       if (grepl("ORA|CompareCluster|ThemeEnrichment", rest)) module <- "03_ORA"
       if (grepl("GSVA|SingleGene|CustomGeneSets|key_genes|^TF_", rest)) module <- "05_custom_genes"
@@ -100,12 +116,18 @@
     stage <- switch(module, "01_qc" = "qc", "02_degs" = "thresholds", "03_ORA" = "ora",
                     "04_GSEA" = "gsea", "05_custom_genes" = "single_genes", "06_TME" = "tme",
                     "07_timecourse" = "timecourse", "08_WGCNA" = "wgcna", "other")
-    if (startsWith(path, "1-DEG/all_genes/")) stage <- "model"
+    if (startsWith(path, "1-DEG/all_genes/") || path == "1-DEG/interaction_LRT.csv") stage <- "model"
     if (root == "3-Visualization" && (module == "02_degs" || grepl("Heatmap_top[0-9]+_variable", name))) stage <- "deg_plots"
     if (grepl("[Oo]verlap", rest)) stage <- "overlap"
+    if (grepl("Reversal|reversal", rest, ignore.case = TRUE)) stage <- "overlap"
     if (grepl("GSVA", rest)) stage <- "gsva"
     if (grepl("^TF_", name)) stage <- "tf"
-    if (root == "1-DEG" && length(parts) > 3 && parts[[2]] == "marked" && parts[[3]] %in% thresholds) {
+    if (root == "1-DEG" && length(parts) > 4 && parts[[2]] == "reversal" && parts[[4]] %in% thresholds) {
+      threshold <- parts[[4]]
+      rest <- paste(c("reversal", parts[[3]], parts[-c(1, 2, 3, 4)]), collapse = "/")
+    } else if (root == "1-DEG" && length(parts) > 3 && parts[[2]] == "reversal_dpm") {
+      rest <- paste(c("reversal_dpm", parts[-c(1, 2)]), collapse = "/")
+    } else if (root == "1-DEG" && length(parts) > 3 && parts[[2]] == "marked" && parts[[3]] %in% thresholds) {
       threshold <- parts[[3]]
       rest <- paste(c("marked", parts[-c(1, 2, 3)]), collapse = "/")
     } else if (length(parts) > 2 && parts[[2]] %in% thresholds) {
@@ -197,7 +219,8 @@
   provenance <- c("workflow_status.csv", "workflow_jobs.csv", "run_manifest.csv", "run_inputs.csv", "run_runtime.csv",
                   "sessionInfo.txt", "Analysis_summary.txt", "report_validation.csv", "report_review_checklist.csv",
                   "report_coverage_manifest.csv", "0-Config/analysis_config_used.R", "0-Config/sample_metadata_used.csv",
-    "0-Config/design_matrix.csv", "0-Config/contrast_weights.csv")
+    "0-Config/design_matrix.csv", "0-Config/reduced_design_matrix.csv", "0-Config/contrast_weights.csv",
+    "0-Config/upstream_handoff.json", "0-Config/locked_execution.json")
   provenance <- provenance[file.exists(file.path(run_dir, provenance))]
   invisible(lapply(file.path(run_dir, provenance), .delivery_files))
   mapped <- rbind(mapped, data.frame(source_path = provenance,

@@ -1,5 +1,20 @@
 # Input/output helpers for bulk RNA-seq templates.
 
+# The v1 validator has already checked order, lengths and integer range.
+# Keep identifiers as literal text, including leading zeroes.
+read_handoff_counts <- function(counts, features, samples) {
+  x <- utils::read.delim(counts, check.names = FALSE, comment.char = "", na.strings = character(),
+                         colClasses = c("character", rep("integer", length(samples))))
+  anno <- utils::read.delim(features, check.names = FALSE, comment.char = "", na.strings = "",
+                            colClasses = c("character", "character", "numeric"))
+  if (!identical(names(x), c("feature_id", samples)) || !identical(x$feature_id, anno$feature_id)) {
+    stop("Handoff sample or feature order changed while loading the matrix.")
+  }
+  x$gene_symbol <- anno$gene_symbol
+  x$Length <- anno$Length
+  x
+}
+
 read_count_table <- function(input_file, input_format = c("tsv", "csv", "excel")) {
   input_format <- match.arg(input_format)
   if (!file.exists(input_file)) {
@@ -22,14 +37,14 @@ read_count_table <- function(input_file, input_format = c("tsv", "csv", "excel")
   }
 }
 
-summarize_raw_input <- function(rawcount, gene_name_col, biotype_col = NULL, biotype_filter = NULL) {
-  gene_values <- rawcount[[gene_name_col]]
+summarize_raw_input <- function(rawcount, feature_id_col, biotype_col = NULL, biotype_filter = NULL) {
+  feature_values <- rawcount[[feature_id_col]]
   data.frame(
-    step = c("raw_rows", "missing_gene_symbol", "duplicated_gene_symbol", "target_biotype_rows"),
+    step = c("raw_rows", "missing_feature_id", "duplicated_feature_id", "target_biotype_rows"),
     value = c(
       nrow(rawcount),
-      sum(is.na(gene_values) | gene_values == ""),
-      sum(duplicated(gene_values[!is.na(gene_values) & gene_values != ""])),
+      sum(is.na(feature_values) | feature_values == ""),
+      sum(duplicated(feature_values[!is.na(feature_values) & feature_values != ""])),
       if (!is.null(biotype_col) && biotype_col %in% colnames(rawcount) && !is.null(biotype_filter)) {
         sum(rawcount[[biotype_col]] == biotype_filter, na.rm = TRUE)
       } else {
@@ -40,15 +55,14 @@ summarize_raw_input <- function(rawcount, gene_name_col, biotype_col = NULL, bio
 }
 
 detect_count_columns <- function(rawcount, gene_name_col, count_cols = NULL, annotation_cols = NULL) {
-  if (is.null(annotation_cols)) {
-    annotation_cols <- c(
-      "Gene", "gene_id", "gene_name", "gene_chr", "gene_start", "gene_end",
-      "gene_strand", "gene_biotype", "gene_description", "external_gene_name",
-      "hgnc_symbol", "chromosome_name", "start_position", "end_position",
-      "length", "gene_length", "gene_type",
-      "Geneid", "Chr", "Start", "End", "Strand", "Length"
-    )
-  }
+  default_annotation_cols <- c(
+    "Gene", "gene_id", "gene_name", "gene_symbol", "entrez_id", "gene_chr", "gene_start", "gene_end",
+    "gene_strand", "gene_biotype", "gene_description", "external_gene_name",
+    "hgnc_symbol", "chromosome_name", "start_position", "end_position",
+    "length", "gene_length", "gene_type",
+    "Geneid", "Chr", "Start", "End", "Strand", "Length"
+  )
+  annotation_cols <- unique(c(default_annotation_cols, annotation_cols))
 
   if (is.null(count_cols)) {
     count_col_names <- setdiff(colnames(rawcount), annotation_cols)
@@ -64,6 +78,90 @@ detect_count_columns <- function(rawcount, gene_name_col, count_cols = NULL, ann
     stop("Missing required columns: ", paste(missing_cols, collapse = ", "))
   }
   count_col_names
+}
+
+# Keep the stable model key separate from human-readable labels. Annotation
+# rows are never used to collapse the count matrix; duplicate symbols are
+# resolved only in display/scoring copies after the model feature set is fixed.
+build_feature_annotation <- function(x, feature_id_col, symbol_col = NULL, entrez_col = NULL,
+                                     feature_id_type = c("symbol", "ensembl", "entrez", "other")) {
+  feature_id_type <- match.arg(feature_id_type)
+  x <- as.data.frame(x, stringsAsFactors = FALSE, check.names = FALSE)
+  required <- c(feature_id_col, symbol_col, entrez_col)
+  required <- required[!is.na(required) & nzchar(required)]
+  missing <- setdiff(required, names(x))
+  if (length(missing)) stop("Feature annotation column(s) not found: ", paste(missing, collapse = ", "))
+  ids <- as.character(x[[feature_id_col]])
+  if (anyNA(ids) || any(!nzchar(ids))) stop("Feature annotation contains missing or empty stable IDs.")
+  symbols <- if (!is.null(symbol_col) && nzchar(symbol_col)) as.character(x[[symbol_col]]) else
+    if (feature_id_type == "symbol") ids else rep(NA_character_, length(ids))
+  entrez <- if (!is.null(entrez_col) && nzchar(entrez_col)) as.character(x[[entrez_col]]) else
+    if (feature_id_type == "entrez") ids else rep(NA_character_, length(ids))
+  clean <- function(value) {
+    value <- trimws(value)
+    value[is.na(value) | !nzchar(trimws(value))] <- NA_character_
+    value
+  }
+  symbols <- clean(symbols); entrez <- clean(entrez)
+  rows <- split(seq_along(ids), factor(ids, levels = unique(ids)))
+  collapse_one <- function(index, value, label) {
+    choices <- unique(stats::na.omit(value[index]))
+    if (length(choices) > 1L) stop("Feature annotation has ambiguous ", label, " for stable ID ", ids[index[[1]]], ".")
+    if (length(choices)) choices[[1]] else NA_character_
+  }
+  annotation <- data.frame(
+    feature_id = names(rows),
+    gene_symbol = vapply(rows, collapse_one, character(1), value = symbols, label = "gene symbol"),
+    entrez_id = vapply(rows, collapse_one, character(1), value = entrez, label = "Entrez ID"),
+    stringsAsFactors = FALSE
+  )
+  annotation$annotation_status <- ifelse(is.na(annotation$gene_symbol), "unmapped", "mapped")
+  rownames(annotation) <- NULL
+  annotation
+}
+
+read_feature_annotation <- function(rawcount, annotation_file = NULL, feature_id_col,
+                                    symbol_col = NULL, entrez_col = NULL,
+                                    feature_id_type = c("symbol", "ensembl", "entrez", "other")) {
+  source <- rawcount
+  if (!is.null(annotation_file)) {
+    extension <- tolower(tools::file_ext(annotation_file))
+    format <- if (extension %in% c("xlsx", "xls")) "excel" else if (extension == "csv") "csv" else "tsv"
+    source <- read_count_table(annotation_file, format)
+  }
+  build_feature_annotation(source, feature_id_col, symbol_col, entrez_col, feature_id_type)
+}
+
+align_feature_annotation <- function(annotation, feature_ids) {
+  annotation <- as.data.frame(annotation, stringsAsFactors = FALSE)
+  if (!all(c("feature_id", "gene_symbol", "entrez_id", "annotation_status") %in% names(annotation))) {
+    stop("Feature annotation must contain feature_id, gene_symbol, entrez_id and annotation_status.")
+  }
+  if (anyDuplicated(annotation$feature_id)) stop("Feature annotation feature_id must be unique.")
+  index <- match(feature_ids, annotation$feature_id)
+  out <- annotation[index, , drop = FALSE]
+  out$feature_id <- feature_ids
+  out$annotation_status[is.na(index)] <- "unmapped"
+  rownames(out) <- feature_ids
+  out
+}
+
+collapse_expression_to_symbols <- function(expression, annotation) {
+  expression <- as.matrix(expression)
+  if (is.null(rownames(expression)) || anyDuplicated(rownames(expression))) {
+    stop("Expression matrix requires unique stable feature row names.")
+  }
+  annotation <- align_feature_annotation(annotation, rownames(expression))
+  usable <- !is.na(annotation$gene_symbol) & nzchar(annotation$gene_symbol)
+  if (!any(usable)) return(expression)
+  candidate <- which(usable)
+  means <- rowMeans(expression[candidate, , drop = FALSE], na.rm = TRUE)
+  order_index <- order(annotation$gene_symbol[candidate], -means, candidate)
+  ordered <- candidate[order_index]
+  keep <- ordered[!duplicated(annotation$gene_symbol[ordered])]
+  out <- expression[keep, , drop = FALSE]
+  rownames(out) <- annotation$gene_symbol[keep]
+  out
 }
 
 # Align a per-sample config vector to the sample order, by name when possible.

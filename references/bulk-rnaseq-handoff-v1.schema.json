@@ -1,0 +1,192 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "bulk-rnaseq-handoff/v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "status",
+    "run_id",
+    "species",
+    "reference_id",
+    "annotation_id",
+    "feature_id_type",
+    "experimental_unit",
+    "input_scale",
+    "normalization",
+    "count_semantics",
+    "model_mode",
+    "hisat2_strandness",
+    "featurecounts_strand",
+    "strandedness_source",
+    "files",
+    "failed_steps"
+  ],
+  "properties": {
+    "schema": {
+      "type": "string",
+      "enum": [
+        "bulk-rnaseq-handoff/v1"
+      ]
+    },
+    "status": {
+      "type": "string",
+      "enum": [
+        "completed"
+      ]
+    },
+    "run_id": {
+      "type": "string",
+      "pattern": "\\S"
+    },
+    "species": {
+      "type": "string",
+      "enum": [
+        "human",
+        "mouse"
+      ]
+    },
+    "reference_id": {
+      "type": "string",
+      "pattern": "\\S"
+    },
+    "annotation_id": {
+      "type": "string",
+      "pattern": "\\S"
+    },
+    "feature_id_type": {
+      "type": "string",
+      "enum": [
+        "ensembl",
+        "symbol",
+        "entrez",
+        "other"
+      ]
+    },
+    "experimental_unit": {
+      "type": "string",
+      "enum": [
+        "sample",
+        "patient"
+      ]
+    },
+    "input_scale": {
+      "type": "string",
+      "enum": [
+        "raw-counts"
+      ]
+    },
+    "normalization": {
+      "type": "string",
+      "enum": [
+        "none"
+      ]
+    },
+    "count_semantics": {
+      "type": "string",
+      "enum": [
+        "featureCounts-paired-fragments"
+      ]
+    },
+    "model_mode": {
+      "type": "string",
+      "enum": [
+        "single_species",
+        "same_species_mixture",
+        "cross_species_component",
+        "custom_combined",
+        "spike_in"
+      ]
+    },
+    "hisat2_strandness": {
+      "type": "string",
+      "enum": [
+        "none",
+        "FR",
+        "RF"
+      ]
+    },
+    "featurecounts_strand": {
+      "type": "string",
+      "enum": [
+        "0",
+        "1",
+        "2"
+      ]
+    },
+    "strandedness_source": {
+      "type": "string",
+      "enum": [
+        "library_protocol",
+        "rseqc"
+      ]
+    },
+    "files": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "counts.tsv",
+        "samples.tsv",
+        "features.tsv",
+        "sample_qc.tsv",
+        "fastq_sha256.tsv",
+        "sample_manifest.tsv",
+        "run_manifest.tsv",
+        "tool_versions.tsv",
+        "reference.meta.tsv",
+        "strandedness_evidence",
+        "multiqc_report.html"
+      ],
+      "properties": {
+        "counts.tsv": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "samples.tsv": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "features.tsv": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "sample_qc.tsv": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "fastq_sha256.tsv": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "sample_manifest.tsv": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "run_manifest.tsv": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "tool_versions.tsv": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "reference.meta.tsv": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "strandedness_evidence": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "multiqc_report.html": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      }
+    },
+    "failed_steps": {
+      "type": "array",
+      "maxItems": 0
+    }
+  }
+}

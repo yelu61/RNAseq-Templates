@@ -48,7 +48,36 @@ run_deseq2_model <- function(count_data, col_data, design_formula) {
   dds
 }
 
-extract_deseq2_results <- function(dds, comparisons, condition_col = "condition", alpha = 0.05, shrink_type = "ashr") {
+annotate_result_features <- function(result, feature_annotation = NULL) {
+  result <- as.data.frame(result, stringsAsFactors = FALSE)
+  if (!"gene_name" %in% names(result)) stop("DE result requires gene_name stable feature IDs.")
+  result$feature_id <- as.character(result$gene_name)
+  if (is.null(feature_annotation)) {
+    result$gene_symbol <- result$gene_name
+    result$entrez_id <- NA_character_
+    result$annotation_status <- "feature_id_as_label"
+    return(result)
+  }
+  if (anyDuplicated(feature_annotation$feature_id)) stop("feature_annotation feature_id must be unique.")
+  index <- match(result$feature_id, feature_annotation$feature_id)
+  result$gene_symbol <- feature_annotation$gene_symbol[index]
+  result$entrez_id <- feature_annotation$entrez_id[index]
+  result$annotation_status <- feature_annotation$annotation_status[index]
+  result$annotation_status[is.na(result$annotation_status)] <- "unmapped"
+  result
+}
+
+result_feature_column <- function(res_df, purpose = c("display", "enrichment")) {
+  purpose <- match.arg(purpose)
+  if ("gene_symbol" %in% names(res_df) && any(!is.na(res_df$gene_symbol) & nzchar(res_df$gene_symbol))) {
+    return("gene_symbol")
+  }
+  if (purpose == "enrichment" && "feature_id" %in% names(res_df)) return("feature_id")
+  "gene_name"
+}
+
+extract_deseq2_results <- function(dds, comparisons, condition_col = "condition", alpha = 0.05,
+                                   shrink_type = "ashr", feature_annotation = NULL, contrast_vectors = NULL) {
   validate_comparisons(comparisons)
   res_list <- list()
   if (length(comparisons) == 0) {
@@ -64,7 +93,17 @@ extract_deseq2_results <- function(dds, comparisons, condition_col = "condition"
     ctrl <- comp[3]
     message("Processing DESeq2 contrast: ", comp_name, " (", treat, " vs ", ctrl, ")")
 
-    raw_res <- DESeq2::results(dds, contrast = c(condition_col, treat, ctrl), alpha = alpha)
+    contrast <- c(condition_col, treat, ctrl)
+    if (!is.null(contrast_vectors)) {
+      contrast <- contrast_vectors[[comp_name]]
+      if (!is.numeric(contrast) || any(!is.finite(contrast)) ||
+          !identical(names(contrast), colnames(DESeq2::design(dds))) ||
+          length(contrast) != length(DESeq2::resultsNames(dds))) {
+        stop("Contrast does not match the fitted model matrix: ", comp_name)
+      }
+      contrast <- unname(contrast)
+    }
+    raw_res <- DESeq2::results(dds, contrast = contrast, alpha = alpha)
     raw_df <- as.data.frame(raw_res)
     if (all(is.na(raw_res$pvalue))) {
       warning("DESeq2 returned all NA p-values for comparison: ", comp_name,
@@ -82,7 +121,7 @@ extract_deseq2_results <- function(dds, comparisons, condition_col = "condition"
     )
 
     if (!is.null(shrink_type)) {
-      shrink_res <- DESeq2::lfcShrink(dds, contrast = c(condition_col, treat, ctrl), res = raw_res, type = shrink_type)
+      shrink_res <- DESeq2::lfcShrink(dds, contrast = contrast, res = raw_res, type = shrink_type)
       shrink_df <- as.data.frame(shrink_res)
       out$log2FoldChange_shrunken <- shrink_df$log2FoldChange
       out$lfcSE_shrunken <- shrink_df$lfcSE
@@ -94,6 +133,7 @@ extract_deseq2_results <- function(dds, comparisons, condition_col = "condition"
     out$log2FoldChange <- out$log2FoldChange_shrunken
     out$lfcSE <- out$lfcSE_shrunken
     out$gene_name <- rownames(raw_df)
+    out <- annotate_result_features(out, feature_annotation)
     res_list[[comp_name]] <- out
   }
   res_list
@@ -199,7 +239,7 @@ write_all_gene_deg_results <- function(res_list, outdir = "1-DEG") {
   for (comp_name in names(res_list)) {
     res <- res_list[[comp_name]]
     preferred_cols <- c(
-      "gene_name", "baseMean",
+      "feature_id", "gene_symbol", "entrez_id", "annotation_status", "gene_name", "baseMean",
       "log2FoldChange_raw", "lfcSE_raw",
       "log2FoldChange_shrunken", "lfcSE_shrunken",
       "log2FoldChange", "lfcSE",
@@ -345,24 +385,470 @@ write_deg_diagnostic_summary <- function(res_list, threshold_grid, outdir = "1-D
 genes_for_enrichment <- function(res_df, pvalue_thresh, log2fc_thresh, pvalue_column = "padj", lfc_column = "log2FoldChange") {
   validate_pvalue_column(res_df, pvalue_column)
   validate_lfc_column(res_df, lfc_column)
+  feature_column <- result_feature_column(res_df, "enrichment")
   sig <- res_df |>
     dplyr::filter(!is.na(.data[[pvalue_column]]), !is.na(.data[[lfc_column]]), .data[[pvalue_column]] < pvalue_thresh, abs(.data[[lfc_column]]) > log2fc_thresh) |>
-    dplyr::pull(gene_name)
+    dplyr::pull(.data[[feature_column]])
   up <- res_df |>
     dplyr::filter(!is.na(.data[[pvalue_column]]), !is.na(.data[[lfc_column]]), .data[[pvalue_column]] < pvalue_thresh, .data[[lfc_column]] > log2fc_thresh) |>
-    dplyr::pull(gene_name)
+    dplyr::pull(.data[[feature_column]])
   down <- res_df |>
     dplyr::filter(!is.na(.data[[pvalue_column]]), !is.na(.data[[lfc_column]]), .data[[pvalue_column]] < pvalue_thresh, .data[[lfc_column]] < -log2fc_thresh) |>
-    dplyr::pull(gene_name)
-  list(sig = sig, up = up, down = down)
+    dplyr::pull(.data[[feature_column]])
+  clean <- function(x) unique(x[!is.na(x) & nzchar(x)])
+  list(sig = clean(sig), up = clean(up), down = clean(down))
 }
 
 ranked_gene_list <- function(res_df, rank_column = "stat") {
   validate_numeric_column(res_df, rank_column, label = "GSEA rank column")
+  feature_column <- result_feature_column(res_df, "enrichment")
   gene_list <- res_df[[rank_column]]
-  names(gene_list) <- res_df$gene_name
-  gene_list <- gene_list[!is.na(gene_list)]
+  names(gene_list) <- res_df[[feature_column]]
+  gene_list <- gene_list[!is.na(gene_list) & !is.na(names(gene_list)) & nzchar(names(gene_list))]
+  if (anyDuplicated(names(gene_list))) {
+    order_index <- order(-abs(gene_list), seq_along(gene_list))
+    gene_list <- gene_list[order_index][!duplicated(names(gene_list)[order_index])]
+  }
   sort(gene_list, decreasing = TRUE)
+}
+
+# Validate one or more three-condition expression-reversal definitions. The
+# roles are explicit because a generic DEG overlap cannot distinguish a rescue
+# comparison from an unrelated shared response.
+validate_reversal_analyses <- function(reversal_analyses, group_levels = NULL) {
+  if (is.null(reversal_analyses)) reversal_analyses <- list()
+  if (!is.list(reversal_analyses)) stop("REVERSAL_ANALYSES must be a list of named analysis definitions.")
+  if (!length(reversal_analyses)) return(data.frame(
+    name = character(), normal = character(), disease = character(), intervention = character(),
+    stringsAsFactors = FALSE
+  ))
+  rows <- lapply(seq_along(reversal_analyses), function(i) {
+    analysis <- reversal_analyses[[i]]
+    required <- c("name", "normal", "disease", "intervention")
+    if (!is.list(analysis) || !all(required %in% names(analysis))) {
+      stop("Each REVERSAL_ANALYSES entry requires name, normal, disease and intervention.")
+    }
+    values <- vapply(required, function(field) as.character(analysis[[field]])[[1]], character(1))
+    if (anyNA(values) || any(!nzchar(trimws(values)))) {
+      stop("REVERSAL_ANALYSES role values must be non-empty strings.")
+    }
+    if (anyDuplicated(values[2:4])) {
+      stop("REVERSAL_ANALYSES normal, disease and intervention groups must be distinct.")
+    }
+    if (!grepl("^[A-Za-z0-9][A-Za-z0-9_.-]*$", values[[1]])) {
+      stop("REVERSAL_ANALYSES names must be path-safe.")
+    }
+    if (!is.null(group_levels) && any(!values[2:4] %in% group_levels)) {
+      stop("REVERSAL_ANALYSES contains groups absent from GROUP_LEVELS: ",
+           paste(setdiff(values[2:4], group_levels), collapse = ", "))
+    }
+    stats::setNames(as.data.frame(as.list(values), stringsAsFactors = FALSE), required)
+  })
+  out <- do.call(rbind, rows)
+  if (anyDuplicated(out$name)) stop("REVERSAL_ANALYSES names must be unique.")
+  rownames(out) <- NULL
+  out
+}
+
+# Find a configured contrast in the requested orientation. A reverse source
+# contrast is accepted and its effect is multiplied by -1 during integration.
+resolve_reversal_contrast <- function(comparisons, numerator, denominator, role) {
+  validate_comparisons(comparisons)
+  exact <- which(vapply(comparisons, function(x) identical(as.character(x[[2]]), numerator) &&
+                          identical(as.character(x[[3]]), denominator), logical(1)))
+  reverse <- which(vapply(comparisons, function(x) identical(as.character(x[[2]]), denominator) &&
+                            identical(as.character(x[[3]]), numerator), logical(1)))
+  if (length(exact) > 1L || length(reverse) > 1L) {
+    stop("Multiple source contrasts match the ", role, " reversal contrast.")
+  }
+  if (length(exact)) {
+    return(list(name = as.character(comparisons[[exact[[1]]]][[1]]), orientation = 1,
+                numerator = numerator, denominator = denominator, role = role))
+  }
+  if (length(reverse)) {
+    return(list(name = as.character(comparisons[[reverse[[1]]]][[1]]), orientation = -1,
+                numerator = numerator, denominator = denominator, role = role))
+  }
+  stop("REVERSAL_ANALYSES is missing the ", role, " contrast: ", numerator, " vs ", denominator)
+}
+
+.reversal_feature_column <- function(result) {
+  candidates <- intersect(c("feature_id", "gene_name"), colnames(result))
+  if (!length(candidates)) stop("Reversal result tables require feature_id or gene_name.")
+  candidates[[1]]
+}
+
+.reversal_effect_table <- function(result, contrast, pvalue_column, lfc_column) {
+  result <- as.data.frame(result, stringsAsFactors = FALSE)
+  validate_pvalue_column(result, pvalue_column)
+  validate_lfc_column(result, lfc_column)
+  feature_col <- .reversal_feature_column(result)
+  ids <- as.character(result[[feature_col]])
+  if (anyNA(ids) || any(!nzchar(ids)) || anyDuplicated(ids)) {
+    stop("Each reversal contrast must contain unique, non-empty feature IDs.")
+  }
+  se_column <- if (paste0("lfcSE_", sub("^log2FoldChange_", "", lfc_column)) %in% colnames(result)) {
+    paste0("lfcSE_", sub("^log2FoldChange_", "", lfc_column))
+  } else if ("lfcSE" %in% colnames(result)) "lfcSE" else NULL
+  out <- data.frame(
+    feature_id = ids,
+    effect = as.numeric(result[[lfc_column]]),
+    se = if (is.null(se_column)) NA_real_ else as.numeric(result[[se_column]]),
+    pvalue = as.numeric(result[[pvalue_column]]),
+    padj = if ("padj" %in% colnames(result)) as.numeric(result$padj) else NA_real_,
+    stringsAsFactors = FALSE
+  )
+  out$effect <- out$effect * contrast$orientation
+  out$se <- abs(out$se)
+  names(out)[2:5] <- paste0(contrast$role, c("_log2FoldChange", "_lfcSE", "_pvalue", "_padj"))
+  out
+}
+
+# Combine three pairwise contrasts into one auditable expression-reversal table.
+# D is Disease vs Normal, I is Intervention vs Disease and R is Intervention vs
+# Normal. A candidate requires an effect-size/P-value pass for D and I plus an
+# opposing direction. The D/I intersection is a candidate screen, while R and
+# rescue_fraction describe how close the intervention is to normal.
+build_reversal_table <- function(res_list, comparisons, analysis, pvalue_thresh,
+                                 log2fc_thresh, pvalue_column = "padj",
+                                 lfc_column = "log2FoldChange_raw",
+                                 normalization_margin = NULL) {
+  if (!is.numeric(pvalue_thresh) || length(pvalue_thresh) != 1L || !is.finite(pvalue_thresh) ||
+      pvalue_thresh <= 0 || pvalue_thresh > 1) stop("pvalue_thresh must be one finite value in (0, 1].")
+  if (!is.numeric(log2fc_thresh) || length(log2fc_thresh) != 1L || !is.finite(log2fc_thresh) ||
+      log2fc_thresh < 0) stop("log2fc_thresh must be one finite non-negative value.")
+  if (!is.null(normalization_margin) &&
+      (!is.numeric(normalization_margin) || length(normalization_margin) != 1L ||
+       !is.finite(normalization_margin) || normalization_margin < 0)) {
+    stop("normalization_margin must be NULL or one finite non-negative value.")
+  }
+  validated <- validate_reversal_analyses(list(analysis))
+  analysis <- as.list(validated[1, , drop = FALSE])
+  analysis <- lapply(analysis, function(x) as.character(x[[1]]))
+  contrasts <- list(
+    disease = resolve_reversal_contrast(comparisons, analysis$disease, analysis$normal, "disease"),
+    intervention = resolve_reversal_contrast(comparisons, analysis$intervention, analysis$disease, "intervention"),
+    normalization = resolve_reversal_contrast(comparisons, analysis$intervention, analysis$normal, "normalization")
+  )
+  missing_results <- vapply(contrasts, function(x) is.null(res_list[[x$name]]), logical(1))
+  if (any(missing_results)) {
+    stop("Reversal result tables are missing: ", paste(vapply(contrasts[missing_results], `[[`, character(1), "name"), collapse = ", "))
+  }
+  effects <- lapply(contrasts, function(x) .reversal_effect_table(res_list[[x$name]], x, pvalue_column, lfc_column))
+  all_ids <- unique(unlist(lapply(effects, `[[`, "feature_id"), use.names = FALSE))
+  table <- data.frame(feature_id = all_ids, stringsAsFactors = FALSE)
+  for (effect in effects) {
+    table <- merge(table, effect, by = "feature_id", all.x = TRUE, sort = FALSE)
+  }
+  table <- table[match(all_ids, table$feature_id), , drop = FALSE]
+
+  annotation_columns <- c("gene_name", "gene_symbol", "entrez_id", "annotation_status")
+  for (column in annotation_columns) {
+    values <- rep(NA_character_, length(all_ids))
+    for (result in res_list[vapply(contrasts, function(x) x$name, character(1))]) {
+      if (!column %in% colnames(result)) next
+      ids <- as.character(result[[.reversal_feature_column(result)]])
+      candidate <- as.character(result[[column]])
+      take <- match(all_ids, ids)
+      replace <- is.na(values) | !nzchar(values)
+      values[replace] <- candidate[take[replace]]
+    }
+    if (any(!is.na(values))) table[[column]] <- values
+  }
+
+  disease <- table$disease_log2FoldChange
+  intervention <- table$intervention_log2FoldChange
+  normalization <- table$normalization_log2FoldChange
+  disease_pass <- is.finite(disease) & is.finite(table$disease_pvalue) &
+    table$disease_pvalue < pvalue_thresh & abs(disease) > log2fc_thresh
+  intervention_pass <- is.finite(intervention) & is.finite(table$intervention_pvalue) &
+    table$intervention_pvalue < pvalue_thresh & abs(intervention) > log2fc_thresh
+  opposite <- is.finite(disease) & is.finite(intervention) & disease * intervention < 0
+  candidate <- disease_pass & intervention_pass & opposite
+  fraction <- rep(NA_real_, length(disease))
+  fraction[opposite & is.finite(disease) & disease != 0] <-
+    -intervention[opposite & is.finite(disease) & disease != 0] /
+    disease[opposite & is.finite(disease) & disease != 0]
+  near_normal <- rep(FALSE, length(disease))
+  if (!is.null(normalization_margin)) {
+    near_normal <- is.finite(normalization) & abs(normalization) <= normalization_margin
+  }
+  reversal_direction <- rep("not_reversed", length(disease))
+  reversal_direction[candidate & disease < 0] <- "reversed_up"
+  reversal_direction[candidate & disease > 0] <- "reversed_down"
+  recovery_class <- rep("not_reversed", length(disease))
+  recovery_class[candidate & near_normal] <- "near_normal_estimate"
+  recovery_class[candidate & !near_normal & fraction > 1] <- "overshoot"
+  recovery_class[candidate & !near_normal & fraction > 0 & fraction <= 1] <- "partial_recovery"
+  recovery_class[candidate & !near_normal & !is.finite(fraction)] <- "uncertain"
+
+  table$disease_pass <- disease_pass
+  table$intervention_pass <- intervention_pass
+  table$opposite_direction <- opposite
+  table$reversal_candidate <- candidate
+  table$reversal_direction <- reversal_direction
+  table$rescue_fraction <- fraction
+  table$normalization_near_normal <- near_normal
+  table$recovery_class <- recovery_class
+  table$reversal_class <- ifelse(candidate, paste(reversal_direction, recovery_class, sep = "_"), "not_reversed")
+  table$pvalue_column <- pvalue_column
+  table$pvalue_thresh <- pvalue_thresh
+  table$log2fc_column <- lfc_column
+  table$log2fc_thresh <- log2fc_thresh
+  table$normalization_margin <- if (is.null(normalization_margin)) NA_real_ else normalization_margin
+  candidates <- table[table$reversal_candidate, , drop = FALSE]
+  list(table = table, candidates = candidates, analysis = analysis, contrasts = contrasts,
+       pvalue_column = pvalue_column, pvalue_thresh = pvalue_thresh,
+       log2fc_column = lfc_column, log2fc_thresh = log2fc_thresh,
+       normalization_margin = normalization_margin)
+}
+
+write_reversal_outputs <- function(reversal_result, outdir, threshold, analysis_name = NULL) {
+  if (!is.list(reversal_result) || !is.data.frame(reversal_result$table)) {
+    stop("reversal_result must be the output of build_reversal_table().")
+  }
+  if (is.null(analysis_name)) analysis_name <- reversal_result$analysis$name
+  analysis_name <- gsub("[^A-Za-z0-9_.-]+", "_", as.character(analysis_name))
+  if (!nzchar(analysis_name)) stop("Reversal analysis name cannot be empty.")
+  root <- file.path(outdir, "reversal", analysis_name, as.character(threshold))
+  dir.create(root, recursive = TRUE, showWarnings = FALSE)
+  candidates <- reversal_result$candidates
+  direction <- c("reversed_up", "reversed_down")
+  set_sizes <- data.frame(
+    reversal_direction = direction,
+    genes = vapply(direction, function(x) sum(candidates$reversal_direction == x, na.rm = TRUE), integer(1)),
+    stringsAsFactors = FALSE
+  )
+  all_file <- file.path(root, "reversal_all_genes.csv")
+  candidate_file <- file.path(root, "reversal_candidates.csv")
+  set_file <- file.path(root, "reversal_set_sizes.csv")
+  contrast_file <- file.path(root, "reversal_contrasts.csv")
+  utils::write.csv(reversal_result$table, all_file, row.names = FALSE, na = "")
+  utils::write.csv(candidates, candidate_file, row.names = FALSE, na = "")
+  utils::write.csv(set_sizes, set_file, row.names = FALSE)
+  contrast_table <- do.call(rbind, lapply(reversal_result$contrasts, function(x) {
+    data.frame(role = x$role, source_comparison = x$name, numerator = x$numerator,
+               denominator = x$denominator, orientation = x$orientation,
+               stringsAsFactors = FALSE)
+  }))
+  utils::write.csv(contrast_table, contrast_file, row.names = FALSE)
+  list(root = root, all = all_file, candidates = candidate_file, set_sizes = set_file,
+       contrasts = contrast_file, set_sizes_table = set_sizes)
+}
+
+# Merge the two oriented reversal contrasts with ActivePathways DPM. The
+# optional dpm_fn is intentionally injectable for deterministic unit tests. A
+# production call uses ActivePathways::merge_p_values(method = "DPM").
+.merge_reversal_dpm_pvalues <- function(pvalue_matrix, direction_matrix,
+                                       constraints_vector, dpm_fn = NULL) {
+  if (is.null(dpm_fn)) {
+    if (!requireNamespace("ActivePathways", quietly = TRUE)) {
+      stop("RUN_REVERSAL_DPM requires the ActivePathways R package. Install it with install.packages('ActivePathways').")
+    }
+    dpm_fn <- function(p_values, scores_direction, constraints_vector) {
+      ActivePathways::merge_p_values(
+        p_values, method = "DPM", scores_direction = scores_direction,
+        constraints_vector = constraints_vector
+      )
+    }
+  }
+  merged <- dpm_fn(pvalue_matrix, direction_matrix, constraints_vector)
+  if (is.list(merged)) merged <- unlist(merged, use.names = TRUE)
+  if (!is.numeric(merged) || length(merged) != nrow(pvalue_matrix)) {
+    stop("The DPM engine must return one numeric p-value for every feature.")
+  }
+  if (is.null(names(merged))) names(merged) <- rownames(pvalue_matrix)
+  if (any(!is.finite(merged)) || any(merged < 0 | merged > 1)) {
+    stop("The DPM engine returned invalid p-values.")
+  }
+  merged <- pmax(pmin(as.numeric(merged), 1), .Machine$double.xmin)
+  stats::setNames(merged, rownames(pvalue_matrix))
+}
+
+# Build a threshold-free directional reversal ranking. DPM receives raw
+# per-feature p-values and log2FC directions from Disease-vs-Normal and
+# Intervention-vs-Disease. The constraints (1, -1) encode the expected
+# opposite-direction relationship. The Intervention-vs-Normal contrast is
+# retained for recovery interpretation and is not included in DPM merging.
+build_reversal_dpm_table <- function(res_list, comparisons, analysis,
+                                     pvalue_column = "pvalue",
+                                     lfc_column = "log2FoldChange_raw",
+                                     dpm_padj_cutoff = 0.05,
+                                     normalization_margin = NULL,
+                                     dpm_fn = NULL) {
+  if (!identical(pvalue_column, "pvalue")) {
+    stop("DPM reversal analysis requires the raw DESeq2 pvalue column, not adjusted P values.")
+  }
+  if (!is.numeric(dpm_padj_cutoff) || length(dpm_padj_cutoff) != 1L ||
+      !is.finite(dpm_padj_cutoff) || dpm_padj_cutoff <= 0 || dpm_padj_cutoff > 1) {
+    stop("dpm_padj_cutoff must be one finite value in (0, 1].")
+  }
+  if (!is.null(normalization_margin) &&
+      (!is.numeric(normalization_margin) || length(normalization_margin) != 1L ||
+       !is.finite(normalization_margin) || normalization_margin < 0)) {
+    stop("normalization_margin must be NULL or one finite non-negative value.")
+  }
+  validated <- validate_reversal_analyses(list(analysis))
+  analysis <- as.list(validated[1, , drop = FALSE])
+  analysis <- lapply(analysis, function(x) as.character(x[[1]]))
+  contrasts <- list(
+    disease = resolve_reversal_contrast(comparisons, analysis$disease, analysis$normal, "disease"),
+    intervention = resolve_reversal_contrast(comparisons, analysis$intervention, analysis$disease, "intervention"),
+    normalization = resolve_reversal_contrast(comparisons, analysis$intervention, analysis$normal, "normalization")
+  )
+  missing_results <- vapply(contrasts, function(x) is.null(res_list[[x$name]]), logical(1))
+  if (any(missing_results)) {
+    stop("Reversal result tables are missing: ", paste(vapply(contrasts[missing_results], `[[`, character(1), "name"), collapse = ", "))
+  }
+  effects <- lapply(contrasts, function(x) .reversal_effect_table(res_list[[x$name]], x, pvalue_column, lfc_column))
+  all_ids <- unique(unlist(lapply(effects, `[[`, "feature_id"), use.names = FALSE))
+  table <- data.frame(feature_id = all_ids, stringsAsFactors = FALSE)
+  for (effect in effects) {
+    table <- merge(table, effect, by = "feature_id", all.x = TRUE, sort = FALSE)
+  }
+  table <- table[match(all_ids, table$feature_id), , drop = FALSE]
+
+  annotation_columns <- c("gene_name", "gene_symbol", "entrez_id", "annotation_status")
+  for (column in annotation_columns) {
+    values <- rep(NA_character_, length(all_ids))
+    for (result in res_list[vapply(contrasts, function(x) x$name, character(1))]) {
+      if (!column %in% colnames(result)) next
+      ids <- as.character(result[[.reversal_feature_column(result)]])
+      candidate <- as.character(result[[column]])
+      take <- match(all_ids, ids)
+      replace <- is.na(values) | !nzchar(values)
+      values[replace] <- candidate[take[replace]]
+    }
+    if (any(!is.na(values))) table[[column]] <- values
+  }
+
+  pvalue_matrix <- cbind(
+    disease = table$disease_pvalue,
+    intervention = table$intervention_pvalue
+  )
+  direction_matrix <- cbind(
+    disease = table$disease_log2FoldChange,
+    intervention = table$intervention_log2FoldChange
+  )
+  rownames(pvalue_matrix) <- all_ids
+  rownames(direction_matrix) <- all_ids
+  input_replaced <- !is.finite(pvalue_matrix) | pvalue_matrix < 0 | pvalue_matrix > 1
+  pvalue_matrix[input_replaced] <- 1
+  # ActivePathways versions before the current CRAN release can produce Inf
+  # from log(0), so keep zero P values at a finite floor for reproducibility.
+  pvalue_matrix[pvalue_matrix == 0] <- 1e-300
+  direction_matrix[!is.finite(direction_matrix)] <- 0
+  constraints_vector <- c(disease = 1, intervention = -1)
+  dpm_pvalue <- .merge_reversal_dpm_pvalues(
+    pvalue_matrix, direction_matrix, constraints_vector, dpm_fn = dpm_fn
+  )
+  dpm_pvalue <- dpm_pvalue[all_ids]
+  dpm_padj <- stats::p.adjust(dpm_pvalue, method = "BH")
+
+  disease <- table$disease_log2FoldChange
+  intervention <- table$intervention_log2FoldChange
+  normalization <- table$normalization_log2FoldChange
+  directional_consistency <- is.finite(disease) & is.finite(intervention) & disease * intervention < 0
+  dpm_direction <- rep("not_reversed", length(disease))
+  dpm_direction[directional_consistency & disease < 0] <- "reversed_up"
+  dpm_direction[directional_consistency & disease > 0] <- "reversed_down"
+  dpm_candidate <- directional_consistency & is.finite(dpm_padj) & dpm_padj <= dpm_padj_cutoff
+  fraction <- rep(NA_real_, length(disease))
+  fraction[directional_consistency & is.finite(disease) & disease != 0] <-
+    -intervention[directional_consistency & is.finite(disease) & disease != 0] /
+    disease[directional_consistency & is.finite(disease) & disease != 0]
+  near_normal <- rep(FALSE, length(disease))
+  if (!is.null(normalization_margin)) {
+    near_normal <- is.finite(normalization) & abs(normalization) <= normalization_margin
+  }
+  recovery_class <- rep("not_reversed", length(disease))
+  recovery_class[dpm_candidate & near_normal] <- "near_normal_estimate"
+  recovery_class[dpm_candidate & !near_normal & fraction > 1] <- "overshoot"
+  recovery_class[dpm_candidate & !near_normal & fraction > 0 & fraction <= 1] <- "partial_recovery"
+  recovery_class[dpm_candidate & !near_normal & !is.finite(fraction)] <- "uncertain"
+
+  table$dpm_input_pvalue_replaced <- apply(input_replaced, 1, any)
+  table$dpm_pvalue <- as.numeric(dpm_pvalue)
+  table$dpm_padj <- as.numeric(dpm_padj)
+  table$dpm_rank <- rank(table$dpm_pvalue, ties.method = "min")
+  table$dpm_directional_consistency <- directional_consistency
+  table$dpm_reversal_candidate <- dpm_candidate
+  table$dpm_reversal_direction <- dpm_direction
+  table$dpm_rescue_fraction <- fraction
+  table$dpm_normalization_near_normal <- near_normal
+  table$dpm_recovery_class <- recovery_class
+  table$dpm_padj_cutoff <- dpm_padj_cutoff
+  table$dpm_pvalue_column <- pvalue_column
+  table$dpm_lfc_column <- lfc_column
+  table$dpm_constraints <- paste(constraints_vector, collapse = ",")
+  table$dpm_normalization_margin <- if (is.null(normalization_margin)) NA_real_ else normalization_margin
+  table <- table[order(table$dpm_padj, table$dpm_pvalue, table$feature_id, na.last = TRUE), , drop = FALSE]
+  candidates <- table[table$dpm_reversal_candidate, , drop = FALSE]
+  package_version <- if (is.null(dpm_fn) && requireNamespace("ActivePathways", quietly = TRUE)) {
+    as.character(utils::packageVersion("ActivePathways"))
+  } else NA_character_
+  list(
+    table = table, candidates = candidates, analysis = analysis, contrasts = contrasts,
+    constraints_vector = constraints_vector, pvalue_column = pvalue_column,
+    lfc_column = lfc_column, dpm_padj_cutoff = dpm_padj_cutoff,
+    normalization_margin = normalization_margin,
+    engine = if (is.null(dpm_fn)) "ActivePathways::merge_p_values(DPM)" else "custom",
+    package_version = package_version,
+    input_pvalues_replaced = sum(apply(input_replaced, 1, any))
+  )
+}
+
+write_reversal_dpm_outputs <- function(dpm_result, outdir, analysis_name = NULL) {
+  if (!is.list(dpm_result) || !is.data.frame(dpm_result$table)) {
+    stop("dpm_result must be the output of build_reversal_dpm_table().")
+  }
+  if (is.null(analysis_name)) analysis_name <- dpm_result$analysis$name
+  analysis_name <- gsub("[^A-Za-z0-9_.-]+", "_", as.character(analysis_name))
+  if (!nzchar(analysis_name)) stop("DPM reversal analysis name cannot be empty.")
+  root <- file.path(outdir, "reversal_dpm", analysis_name)
+  dir.create(root, recursive = TRUE, showWarnings = FALSE)
+  candidates <- dpm_result$candidates
+  direction <- c("reversed_up", "reversed_down")
+  set_sizes <- data.frame(
+    reversal_direction = direction,
+    genes = vapply(direction, function(x) sum(candidates$dpm_reversal_direction == x, na.rm = TRUE), integer(1)),
+    stringsAsFactors = FALSE
+  )
+  summary_table <- data.frame(
+    analysis = analysis_name,
+    engine = dpm_result$engine,
+    ActivePathways_version = dpm_result$package_version,
+    pvalue_column = dpm_result$pvalue_column,
+    lfc_column = dpm_result$lfc_column,
+    constraints_vector = paste(dpm_result$constraints_vector, collapse = ","),
+    dpm_padj_cutoff = dpm_result$dpm_padj_cutoff,
+    normalization_margin = if (is.null(dpm_result$normalization_margin)) NA_real_ else dpm_result$normalization_margin,
+    total_genes = nrow(dpm_result$table),
+    directional_consistent_genes = sum(dpm_result$table$dpm_directional_consistency, na.rm = TRUE),
+    dpm_candidates = nrow(candidates),
+    input_pvalue_rows_replaced = dpm_result$input_pvalues_replaced,
+    stringsAsFactors = FALSE
+  )
+  all_file <- file.path(root, "reversal_dpm_all_genes.csv")
+  candidate_file <- file.path(root, "reversal_dpm_candidates.csv")
+  summary_file <- file.path(root, "reversal_dpm_summary.csv")
+  set_file <- file.path(root, "reversal_dpm_set_sizes.csv")
+  contrast_file <- file.path(root, "reversal_dpm_contrasts.csv")
+  utils::write.csv(dpm_result$table, all_file, row.names = FALSE, na = "")
+  utils::write.csv(candidates, candidate_file, row.names = FALSE, na = "")
+  utils::write.csv(summary_table, summary_file, row.names = FALSE, na = "")
+  utils::write.csv(set_sizes, set_file, row.names = FALSE)
+  contrast_table <- do.call(rbind, lapply(dpm_result$contrasts, function(x) {
+    data.frame(role = x$role, source_comparison = x$name, numerator = x$numerator,
+               denominator = x$denominator, orientation = x$orientation,
+               used_for_dpm = x$role %in% c("disease", "intervention"),
+               constraint = if (x$role == "disease") 1 else if (x$role == "intervention") -1 else NA_real_,
+               stringsAsFactors = FALSE)
+  }))
+  utils::write.csv(contrast_table, contrast_file, row.names = FALSE)
+  list(root = root, all = all_file, candidates = candidate_file, summary = summary_file,
+       set_sizes = set_file, contrasts = contrast_file, summary_table = summary_table,
+       set_sizes_table = set_sizes)
 }
 
 # DEG overlap visualization helpers.

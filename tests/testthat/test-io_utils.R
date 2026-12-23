@@ -24,6 +24,49 @@ test_that("detect_count_columns respects explicit count_cols", {
   expect_equal(cols, c("Sample1", "Sample3"))
 })
 
+test_that("feature annotation keeps stable IDs separate from display symbols", {
+  raw <- data.frame(
+    gene_id = c("ENSG1", "ENSG2", "ENSG3"),
+    gene_symbol = c("TP53", "TP53", NA),
+    entrez_id = c("7157", "9999", NA),
+    S1 = c(10, 4, 3), S2 = c(8, 5, 2), check.names = FALSE
+  )
+  annotation <- build_feature_annotation(raw, "gene_id", "gene_symbol", "entrez_id")
+  expect_identical(annotation$feature_id, raw$gene_id)
+  expect_identical(annotation$gene_symbol, raw$gene_symbol)
+  counts <- build_count_matrix(raw, "gene_id", c("S1", "S2"), c("S1", "S2"))
+  aligned <- align_feature_annotation(annotation, rownames(counts))
+  expect_identical(aligned$feature_id, rownames(counts))
+  expect_identical(rownames(counts), raw$gene_id)
+
+  expression <- as.matrix(counts)
+  collapsed <- collapse_expression_to_symbols(expression, aligned)
+  expect_identical(rownames(collapsed), "TP53")
+  expect_equal(unname(collapsed[1, ]), c(10, 8))
+})
+
+test_that("feature ID type explicitly controls symbol and Entrez fallback", {
+  raw <- data.frame(id = c("TP53", "BRCA1"), stringsAsFactors = FALSE)
+  symbol_annotation <- build_feature_annotation(raw, "id", feature_id_type = "symbol")
+  expect_identical(symbol_annotation$gene_symbol, raw$id)
+  expect_true(all(symbol_annotation$annotation_status == "mapped"))
+
+  ensembl_annotation <- build_feature_annotation(raw, "id", feature_id_type = "ensembl")
+  expect_true(all(is.na(ensembl_annotation$gene_symbol)))
+  expect_true(all(ensembl_annotation$annotation_status == "unmapped"))
+
+  entrez_annotation <- build_feature_annotation(raw, "id", feature_id_type = "entrez")
+  expect_identical(entrez_annotation$entrez_id, raw$id)
+})
+
+test_that("external feature annotation rejects ambiguous stable IDs", {
+  annotation <- data.frame(
+    gene_id = c("ENSG1", "ENSG1"),
+    gene_symbol = c("TP53", "WRONG"), stringsAsFactors = FALSE
+  )
+  expect_error(build_feature_annotation(annotation, "gene_id", "gene_symbol"), "ambiguous")
+})
+
 test_that("validate_sample_design catches length mismatch", {
   expect_error(
     validate_sample_design(
@@ -173,6 +216,12 @@ test_that("standard featureCounts annotation columns cannot enter the sample mat
   x <- data.frame(Geneid = c("g1", "g2"), Chr = "chr1", Start = c(1, 100),
     End = c(50, 150), Strand = "+", Length = c(50, 51), S1 = c(10, 20), S2 = c(30, 40))
   expect_identical(detect_count_columns(x, "Geneid"), c("S1", "S2"))
+})
+
+test_that("configured nonstandard annotation columns cannot enter the sample matrix", {
+  x <- data.frame(stable = c("g1", "g2"), display = c("A", "B"), ncbi = c("1", "2"),
+    S1 = c(10, 20), S2 = c(30, 40), check.names = FALSE)
+  expect_identical(detect_count_columns(x, "stable", annotation_cols = c("display", "ncbi")), c("S1", "S2"))
 })
 
 test_that("duplicate audit identifies precisely the row retained when means tie", {

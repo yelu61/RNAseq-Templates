@@ -227,7 +227,7 @@ write_run_manifest <- function(run_dir = ".",
                                backend_root = NULL,
                                backend_files = character(0),
                                input_files = NULL,
-                               inputs_complete = !is.null(input_files)) {
+                               inputs_complete = !is.null(input_files), locked_revision = NULL) {
   allowed_roles <- c("candidate", "canonical", "sensitivity", "repro_check", "superseded")
   allowed_retention <- c("full", "slim", "metadata_only")
   if (!role %in% allowed_roles) stop("Unsupported run role: ", role)
@@ -252,6 +252,13 @@ write_run_manifest <- function(run_dir = ".",
   runtime <- .run_runtime_inventory()
   runtime_signature <- .run_md5_object(runtime)
   backend <- .run_git_state(backend_root)
+  if (!is.null(locked_revision)) {
+    if (grepl("^sha256:[a-f0-9]{64}$", locked_revision)) {
+      backend <- list(revision = locked_revision, dirty = NA)
+    } else if (!identical(backend$revision,locked_revision) || !identical(backend$dirty,FALSE)) {
+      stop("Backend Git state differs from locked revision.")
+    }
+  }
   backend_signature <- .run_backend_signature(backend_files, backend$revision)
   config_md5 <- .run_md5_file(config_path)
   utils::write.csv(inputs, provenance_files[[2]], row.names = FALSE, na = "")

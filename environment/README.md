@@ -1,11 +1,16 @@
 # Captured validation environment · 2026-09-17
 
-`renv.lock` records the **356 installed packages** in the dependency closure of
-the repository installer, IOBR, ESTIMATE and renv. The observed environment is
-R 4.6.1 on macOS arm64, Bioconductor 3.23. IOBR is pinned to its captured GitHub
-SHA; package versions and available source SHAs are retained. This captures the
-environment used for the scientific repair tests, not a claim that every source
-will remain downloadable or that every platform has equivalent binaries.
+`renv.lock` records the installed package closure of the repository installer,
+IOBR, ESTIMATE and renv. The observed environment is R 4.6.1 on macOS arm64,
+Bioconductor 3.23. IOBR is pinned to its captured GitHub SHA; package versions
+and available source SHAs are retained. This captures the environment used for
+the scientific repair tests, not a claim that every source will remain
+downloadable or that every platform has equivalent binaries.
+
+`ActivePathways` is included as a CRAN dependency for the General
+`RUN_REVERSAL_DPM` branch and is recorded in `renv.lock`. The standard installer
+installs it with the other CRAN packages. The DPM branch remains opt-in through
+the configuration switch.
 
 `coverage.csv` names requested packages missing locally: **dorothea and viper**.
 The optional TF branch was not executed or included in the lock. The main

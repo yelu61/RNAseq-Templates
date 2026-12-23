@@ -20,6 +20,28 @@ COMPARISONS <- list(
   c("Treatment_vs_Control", "Treatment", "Control")
 )
 
+# Optional three-group expression-reversal screen. For a normal/disease/
+# intervention design, configure all three oriented comparisons and set
+# RUN_REVERSAL <- TRUE.
+# COMPARISONS <- list(
+#   c("Disease_vs_Normal", "Disease", "Normal"),
+#   c("Intervention_vs_Disease", "Intervention", "Disease"),
+#   c("Intervention_vs_Normal", "Intervention", "Normal")
+# )
+# RUN_REVERSAL <- TRUE
+# REVERSAL_ANALYSES <- list(
+#   list(name = "intervention_rescue", normal = "Normal",
+#        disease = "Disease", intervention = "Intervention")
+# )
+# REVERSAL_NORMALIZATION_MARGIN <- NULL
+# Optional threshold-free DPM ranking. ActivePathways is included in the project
+# installer and environment/renv.lock. Restore the lock before enabling this
+# branch in an existing environment.
+# DPM uses raw pvalue plus log2FC from Disease_vs_Normal and
+# Intervention_vs_Disease, with a fixed opposite-direction constraint.
+# RUN_REVERSAL_DPM <- TRUE
+# REVERSAL_DPM_PADJ_CUTOFF <- 0.05
+
 DEG_PVALUE_COLUMN <- "padj" # "padj" recommended; use "pvalue" only for exploratory screening
 DEG_LFC_COLUMN <- "log2FoldChange_raw" # Controls DEG statistics/volcano/heatmap/ORA; use "log2FoldChange_shrunken" for conservative reporting calls
 GSEA_RANK_COLUMN <- "stat" # Recommended for preranked GSEA; independent of DEG_LFC_COLUMN

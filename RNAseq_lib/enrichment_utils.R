@@ -24,6 +24,62 @@ make_entrez_ranked_list <- function(gene_list, org_db) {
   sort(entrez_list, decreasing = TRUE)
 }
 
+normalize_enrichment_collections <- function(collections = NULL, go_reference = NULL,
+                                             kegg_reference = NULL, run_kegg = TRUE) {
+  or_else <- function(value, fallback) if (is.null(value)) fallback else value
+  if (is.null(collections)) {
+    collections <- list(
+      GO = list(type = "GO", reference = go_reference, ontology = "ALL", run_ora = TRUE, run_gsea = TRUE),
+      KEGG = list(type = "KEGG", reference = kegg_reference, run_ora = isTRUE(run_kegg), run_gsea = isTRUE(run_kegg))
+    )
+  }
+  if (!is.list(collections) || !length(collections) || is.null(names(collections)) ||
+      anyNA(names(collections)) || any(!nzchar(names(collections))) || anyDuplicated(names(collections)) ||
+      any(!grepl("^[A-Za-z0-9][A-Za-z0-9_.-]*$", names(collections)))) {
+    stop("ENRICHMENT_COLLECTIONS must be a named list with unique path-safe names.")
+  }
+  normalized <- lapply(names(collections), function(name) {
+    item <- collections[[name]]
+    if (!is.list(item)) stop("Enrichment collection ", name, " must be a list.")
+    type <- toupper(or_else(item$type, "CUSTOM"))
+    if (!type %in% c("GO", "KEGG", "CUSTOM")) stop("Unsupported enrichment collection type: ", type)
+    reference <- item$reference
+    if (type == "CUSTOM" && is.null(reference)) stop("Custom enrichment collection ", name, " requires a frozen reference.")
+    ontology <- toupper(or_else(item$ontology, "ALL"))
+    if (type == "GO" && !ontology %in% c("ALL", "BP", "CC", "MF")) stop("Invalid GO ontology for ", name, ".")
+    list(name = name, type = type, reference = reference, ontology = ontology,
+      run_ora = if (is.null(item$run_ora)) TRUE else isTRUE(item$run_ora),
+      run_gsea = if (is.null(item$run_gsea)) TRUE else isTRUE(item$run_gsea),
+      min_size = as.integer(or_else(item$min_size, 10L)),
+      max_size = as.integer(or_else(item$max_size, 500L)),
+      ora_min_genes = as.integer(or_else(item$ora_min_genes, 5L)),
+      ora_p_cutoff = as.numeric(or_else(item$ora_p_cutoff, 0.05)),
+      ora_q_cutoff = as.numeric(or_else(item$ora_q_cutoff, 0.2)),
+      gsea_fdr_cutoff = as.numeric(or_else(item$gsea_fdr_cutoff, 0.05)),
+      version = as.character(or_else(item$version, NA_character_)))
+  })
+  names(normalized) <- names(collections)
+  for (item in normalized) {
+    if (!is.finite(item$min_size) || !is.finite(item$max_size) || item$min_size < 1L || item$max_size < item$min_size ||
+        !is.finite(item$ora_min_genes) || item$ora_min_genes < 1L ||
+        !is.finite(item$ora_p_cutoff) || item$ora_p_cutoff <= 0 || item$ora_p_cutoff > 1 ||
+        !is.finite(item$ora_q_cutoff) || item$ora_q_cutoff <= 0 || item$ora_q_cutoff > 1 ||
+        !is.finite(item$gsea_fdr_cutoff) || item$gsea_fdr_cutoff <= 0 || item$gsea_fdr_cutoff > 1) {
+      stop("Invalid enrichment size limits for ", item$name, ".")
+    }
+  }
+  normalized
+}
+
+eligible_enrichment_features <- function(res_df, threshold, default_pvalue_column = "padj") {
+  p_column <- threshold_p_column(threshold, default_pvalue_column)
+  validate_pvalue_column(res_df, p_column)
+  feature_column <- result_feature_column(res_df, "enrichment")
+  values <- as.character(res_df[[feature_column]])
+  keep <- is.finite(res_df[[p_column]]) & !is.na(values) & nzchar(values)
+  unique(values[keep])
+}
+
 # Frozen references contain Entrez IDs. Tables may be data frames or CSV/TSV
 # paths; an RDS may contain a GSON, TERM2GENE table, or the named list below.
 # TERM2NAME may include ONTOLOGY to freeze BP/CC/MF assignment with GO terms.
@@ -444,6 +500,155 @@ run_threshold_ora <- function(res_list, threshold_grid, org_db, universe, organi
   status_df <- dplyr::bind_rows(status_rows)
   utils::write.csv(summary_df, file.path(outdir, "ORA_threshold_summary.csv"), row.names = FALSE)
   list(results = ora_results, summary = summary_df, status = status_df)
+}
+
+run_collection_ora_job <- function(symbols, collection, org_db, universe, organism) {
+  if (!isTRUE(collection$run_ora)) {
+    return(ora_job_result(status = "disabled", reason = "ORA disabled for this collection."))
+  }
+  if (collection$type == "GO") {
+    return(run_go_ora(symbols, org_db, universe, ont = collection$ontology,
+      p_cutoff = collection$ora_p_cutoff, q_cutoff = collection$ora_q_cutoff,
+      min_genes = collection$ora_min_genes, reference = collection$reference,
+      return_status = TRUE, enabled = TRUE))
+  }
+  if (collection$type == "KEGG") {
+    return(run_kegg_ora(symbols, org_db, universe, organism,
+      p_cutoff = collection$ora_p_cutoff, min_genes = collection$ora_min_genes,
+      reference = collection$reference,
+      return_status = TRUE, enabled = TRUE))
+  }
+  run_ora_job(symbols, org_db, universe, database = "CUSTOM",
+    p_cutoff = collection$ora_p_cutoff, q_cutoff = collection$ora_q_cutoff,
+    min_genes = collection$ora_min_genes,
+    reference = collection$reference, enabled = TRUE)
+}
+
+run_threshold_ora_collections <- function(res_list, threshold_grid, collections, org_db,
+                                          organism, pvalue_column = "padj",
+                                          lfc_column = "log2FoldChange",
+                                          outdir = "2-GSEA", plotdir = "3-Visualization",
+                                          universe_mode = "eligible_tested", fixed_universe = NULL) {
+  collections <- normalize_enrichment_collections(collections)
+  universe_mode <- match.arg(universe_mode, c("eligible_tested", "fixed"))
+  dir.create(outdir, recursive = TRUE, showWarnings = FALSE)
+  dir.create(plotdir, recursive = TRUE, showWarnings = FALSE)
+  results <- list(); status_rows <- list()
+  for (i in seq_len(nrow(threshold_grid))) {
+    th <- threshold_grid[i, , drop = FALSE]
+    tier <- th$name[[1]]
+    results[[tier]] <- list()
+    tier_out <- file.path(outdir, tier)
+    tier_plots <- file.path(plotdir, tier, "ORA")
+    dir.create(tier_out, recursive = TRUE, showWarnings = FALSE)
+    dir.create(tier_plots, recursive = TRUE, showWarnings = FALSE)
+    for (comparison in names(res_list)) {
+      res <- res_list[[comparison]]
+      selected <- genes_for_enrichment(res, th$p_cutoff, th$log2fc,
+        pvalue_column = threshold_p_column(th, pvalue_column), lfc_column = lfc_column)
+      eligible <- eligible_enrichment_features(res, th, pvalue_column)
+      universe <- if (universe_mode == "fixed") fixed_universe else
+        unique(map_symbols_to_entrez(eligible, org_db)$ENTREZID)
+      results[[tier]][[comparison]] <- list()
+      for (collection_name in names(collections)) {
+        collection <- collections[[collection_name]]
+        results[[tier]][[comparison]][[collection_name]] <- list()
+        for (direction in c("all", "up", "down")) {
+          symbols <- selected[[if (direction == "all") "sig" else direction]]
+          job <- run_collection_ora_job(symbols, collection, org_db, universe, organism)
+          prefix <- paste(collection_name, "ORA", toupper(direction), comparison, sep = "_")
+          if (job$status %in% c("completed", "empty")) {
+            table <- if (is.null(job$result) || !ncol(as.data.frame(job$result))) data.frame(
+              ID = character(), Description = character(), pvalue = numeric(),
+              p.adjust = numeric(), qvalue = numeric(), geneID = character(), Count = integer()
+            ) else as.data.frame(job$result)
+            error <- tryCatch({
+              utils::write.csv(table, file.path(tier_out, paste0(prefix, ".csv")), row.names = FALSE)
+              if (job$terms > 0L) {
+                results[[tier]][[comparison]][[collection_name]][[direction]] <- job$result
+                plot_enrich_suite_pdf(job$result, file.path(tier_plots, prefix),
+                  paste(collection_name, "ORA", toupper(direction), "-", comparison, "-", tier))
+              }
+              NULL
+            }, error = identity)
+            if (!is.null(error)) {
+              job$status <- "failed"
+              job$reason <- paste0("Result export/plot failed: ", conditionMessage(error))
+            }
+          }
+          status_rows[[length(status_rows) + 1L]] <- data.frame(
+            threshold = tier, comparison = comparison, collection = collection_name,
+            direction = direction, status = job$status, reason = job$reason,
+            eligible_genes = length(eligible), input_genes = length(symbols),
+            mapped_genes = job$mapped_genes, terms = job$terms,
+            stringsAsFactors = FALSE)
+        }
+      }
+      utils::write.csv(dplyr::bind_rows(status_rows), file.path(outdir, "ORA_collection_status.csv"), row.names = FALSE)
+    }
+  }
+  status <- dplyr::bind_rows(status_rows)
+  utils::write.csv(status, file.path(outdir, "ORA_collection_summary.csv"), row.names = FALSE)
+  list(results = results, summary = status, status = status)
+}
+
+run_gsea_collections <- function(res_list, collections, org_db, organism,
+                                 rank_column = "stat", outdir = "2-GSEA",
+                                 plotdir = "3-Visualization/GSEA/overview", seed = 123L) {
+  collections <- normalize_enrichment_collections(collections)
+  dir.create(outdir, recursive = TRUE, showWarnings = FALSE)
+  dir.create(plotdir, recursive = TRUE, showWarnings = FALSE)
+  results <- list(); status_rows <- list()
+  for (comparison in names(res_list)) {
+    ranks <- ranked_gene_list(res_list[[comparison]], rank_column)
+    entrez <- make_entrez_ranked_list(ranks, org_db)
+    results[[comparison]] <- list()
+    for (collection_name in names(collections)) {
+      collection <- collections[[collection_name]]
+      result <- NULL; status <- "disabled"; reason <- "GSEA disabled for this collection."
+      if (isTRUE(collection$run_gsea)) {
+        prefix <- paste0("GSEA_", collection_name, "_", comparison)
+        error <- tryCatch({
+          result <- if (collection$type == "GO") {
+            run_go_gsea(entrez, org_db, ont = collection$ontology,
+              min_size = collection$min_size, max_size = collection$max_size,
+              p_cutoff = collection$gsea_fdr_cutoff, seed = seed, reference = collection$reference)
+          } else if (collection$type == "KEGG") {
+            run_kegg_gsea(entrez, organism, min_size = collection$min_size,
+              max_size = collection$max_size, p_cutoff = collection$gsea_fdr_cutoff,
+              seed = seed, reference = collection$reference)
+          } else {
+            frozen <- resolve_enrichment_reference(collection$reference)$reference
+            run_gsea_with_reference(entrez, frozen, min_size = collection$min_size,
+              max_size = collection$max_size, p_cutoff = collection$gsea_fdr_cutoff, seed = seed)
+          }
+          if (is.null(result) || !nrow(as.data.frame(result))) {
+            status <- "empty"; reason <- "No eligible or returned pathways."
+            utils::write.csv(data.frame(ID = character(), Description = character(),
+              NES = numeric(), pvalue = numeric(), p.adjust = numeric()),
+              file.path(outdir, paste0(prefix, ".csv")), row.names = FALSE)
+          } else {
+            status <- "completed"; reason <- ""
+            results[[comparison]][[collection_name]] <- result
+            write_gsea_tables(result, file.path(outdir, paste0(prefix, ".csv")))
+            plot_gsea_suite_pdf(result, file.path(plotdir, prefix),
+              paste("GSEA", collection_name, "-", comparison))
+          }
+          NULL
+        }, error = identity)
+        if (!is.null(error)) {
+          status <- "failed"; reason <- conditionMessage(error)
+        }
+      }
+      status_rows[[length(status_rows) + 1L]] <- data.frame(
+        comparison = comparison, collection = collection_name, status = status,
+        reason = reason, ranked_genes = length(entrez), rank_column = rank_column,
+        terms = if (is.null(result)) 0L else nrow(as.data.frame(result)),
+        stringsAsFactors = FALSE)
+      utils::write.csv(dplyr::bind_rows(status_rows), file.path(outdir, "GSEA_collection_status.csv"), row.names = FALSE)
+    }
+  }
+  list(results = results, status = dplyr::bind_rows(status_rows))
 }
 
 # Convert a clusterProfiler enrichResult/gseaResult (or compareClusterResult)

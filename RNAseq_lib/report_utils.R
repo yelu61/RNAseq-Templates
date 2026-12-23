@@ -86,10 +86,14 @@ render_analysis_report <- function(outdir = ".",
       unlink(produced)
     }
   } else if (template_ext %in% c("rmd", "md") && requireNamespace("rmarkdown", quietly = TRUE)) {
+    # rmarkdown otherwise writes <template>.knit.md next to the shared input
+    # template even when output_dir points at the project. Backend checkouts may
+    # be read-only, so keep every transient render artifact in the run bundle.
     rmarkdown::render(
       input = template,
       output_file = basename(report_file),
       output_dir = dirname(report_file),
+      intermediates_dir = dirname(report_file),
       params = params,
       envir = new.env(parent = globalenv()),
       quiet = TRUE
@@ -546,15 +550,37 @@ read_csv_safe <- function(path, ...) {
   tryCatch(utils::read.csv(path, stringsAsFactors = FALSE, ...), error = function(e) NULL)
 }
 
-# Read only exact ORA filenames for one comparison. SourceFile is relative to
-# gsea_dir; retaining it prevents top-term tables from losing their provenance.
+# Read only ORA jobs declared in the native status table. Fall back to the
+# legacy GO/KEGG names for older runs. SourceFile remains relative to gsea_dir.
 ora_report_terms <- function(gsea_dir, contrast, threshold = "standard", n = 6L) {
+  status_file <- file.path(gsea_dir, "ORA_collection_status.csv")
+  if (file.exists(status_file)) {
+    jobs <- utils::read.csv(status_file, stringsAsFactors = FALSE, check.names = FALSE)
+    required <- c("threshold", "comparison", "collection", "direction", "status")
+    if (!all(required %in% names(jobs))) stop("ORA collection status is missing required columns.")
+    jobs <- jobs[jobs$threshold == threshold & jobs$comparison == contrast &
+      jobs$status %in% c("completed", "empty"), , drop = FALSE]
+    sources <- lapply(seq_len(nrow(jobs)), function(i) {
+      direction <- tolower(jobs$direction[[i]])
+      data.frame(Collection = jobs$collection[[i]], Direction = direction,
+        SourceFile = file.path(threshold, paste(jobs$collection[[i]], "ORA",
+          toupper(direction), contrast, sep = "_") |> paste0(".csv")), stringsAsFactors = FALSE)
+    })
+    sources <- if (length(sources)) do.call(rbind, sources) else NULL
+  } else {
+    sources <- do.call(rbind, lapply(c("GO", "KEGG"), function(database) {
+      do.call(rbind, lapply(c("all", "up", "down"), function(direction) {
+        suffix <- if (direction == "all") "" else paste0("_", toupper(direction))
+        data.frame(Collection = database, Direction = direction,
+          SourceFile = file.path(threshold, paste0(database, "_ORA", suffix, "_", contrast, ".csv")),
+          stringsAsFactors = FALSE)
+      }))
+    }))
+  }
+  if (is.null(sources) || !nrow(sources)) return(NULL)
   rows <- list()
-  for (database in c("GO", "KEGG")) {
-    for (direction in c("Both", "Up", "Down")) {
-      suffix <- if (direction == "Both") "" else paste0("_", toupper(direction))
-      filename <- paste0(database, "_ORA", suffix, "_", contrast, ".csv")
-      relative <- file.path(threshold, filename)
+  for (i in seq_len(nrow(sources))) {
+      relative <- sources$SourceFile[[i]]
       path <- file.path(gsea_dir, relative)
       if (!file.exists(path)) next
       df <- tryCatch(utils::read.csv(path, stringsAsFactors = FALSE, check.names = FALSE),
@@ -565,11 +591,10 @@ ora_report_terms <- function(gsea_dir, contrast, threshold = "standard", n = 6L)
         stop("ORA report source has invalid adjusted P values: ", path)
       }
       df <- utils::head(df[order(df$p.adjust), , drop = FALSE], n)
-      rows[[length(rows) + 1L]] <- data.frame(Comparison = contrast, Ontology = database,
-        Direction = direction, Term = df$Description,
+      rows[[length(rows) + 1L]] <- data.frame(Comparison = contrast, Collection = sources$Collection[[i]],
+        Direction = sources$Direction[[i]], Term = df$Description,
         Count = if ("Count" %in% names(df)) df$Count else NA_integer_,
         padj = signif(df$p.adjust, 3), SourceFile = relative, stringsAsFactors = FALSE)
-    }
   }
   if (!length(rows)) return(NULL)
   out <- do.call(rbind, rows)
@@ -580,8 +605,17 @@ ora_report_terms <- function(gsea_dir, contrast, threshold = "standard", n = 6L)
 # Counts refer to these files; older nominal-P-filtered tables do not establish
 # the complete tested family size.
 gsea_report_tables <- function(gsea_dir, contrast, n = 5) {
-  files <- c(GO = file.path(gsea_dir, paste0("GSEA_GO_", contrast, ".csv")),
-             KEGG = file.path(gsea_dir, paste0("GSEA_KEGG_", contrast, ".csv")))
+  status_file <- file.path(gsea_dir, "GSEA_collection_status.csv")
+  if (file.exists(status_file)) {
+    jobs <- utils::read.csv(status_file, stringsAsFactors = FALSE, check.names = FALSE)
+    required <- c("comparison", "collection", "status")
+    if (!all(required %in% names(jobs))) stop("GSEA collection status is missing required columns.")
+    collections <- unique(jobs$collection[jobs$comparison == contrast & jobs$status %in% c("completed", "empty")])
+    files <- stats::setNames(file.path(gsea_dir, paste0("GSEA_", collections, "_", contrast, ".csv")), collections)
+  } else {
+    files <- c(GO = file.path(gsea_dir, paste0("GSEA_GO_", contrast, ".csv")),
+               KEGG = file.path(gsea_dir, paste0("GSEA_KEGG_", contrast, ".csv")))
+  }
   summaries <- terms <- list()
   for (db in names(files)) {
     df <- read_csv_safe(files[[db]])
